@@ -328,6 +328,11 @@ $('#trade-form').onsubmit = async (e) => {
   e.target.reset(); refresh();
 };
 $('#resume').onclick = async () => { await api('/api/collector/resume', { method: 'POST' }); await loadStatus(); };
+$('#clear-signals').onclick = async () => {
+  if (!window.confirm('Clear all signals from the list? New signals will still appear as prices change.')) return;
+  await api('/api/signals/clear', { method: 'POST' });
+  loadSignals();
+};
 $('#poll').onclick = async () => { $('#poll').disabled = true; try { await api('/api/poll', { method: 'POST' }); await refresh(); } finally { $('#poll').disabled = false; } };
 $('#notify').onclick = async () => { if ('Notification' in window) { const p = await Notification.requestPermission(); $('#notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; } };
 if ('Notification' in window && Notification.permission === 'granted') $('#notify').textContent = 'Notifications on';

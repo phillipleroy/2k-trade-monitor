@@ -89,3 +89,17 @@ def test_signal_has_fields_for_the_dashboard():
     assert sig["confidence"] == "high" and sig["basis"] == "2 sales"
     # Max bid keeps the margin: 10,000 * 0.9 = 9,000 net, minus 500 minimum profit.
     assert sig["price"] == 8_500 and sig["fair"] == 10_000 and sig["profit"] == 500
+
+
+def test_clear_signals_hides_them_but_keeps_cooldown():
+    c = client()
+    cid = c.post("/api/cards", json={"name": "Test Guy", "ovr": 94}).json()["card_id"]
+    for p in (10_000, 10_000):
+        c.post("/api/observations", json={"card_id": cid, "kind": "sale", "price": p})
+    c.post("/api/observations", json={"card_id": cid, "kind": "buy_now", "price": 7_000})
+    c.post("/api/poll")
+    assert len(c.get("/api/signals").json()) == 1
+    assert c.post("/api/signals/clear").json()["cleared"] == 1
+    assert c.get("/api/signals").json() == []
+    c.post("/api/poll")  # same opportunity inside the cooldown: not shown again
+    assert c.get("/api/signals").json() == []

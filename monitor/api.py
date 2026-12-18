@@ -185,8 +185,17 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
     def list_signals(limit: int = 100):
         rows = conn.execute(
             """SELECT s.*, c.name, c.ovr, c.theme, c.image_url FROM signals s
-               LEFT JOIN cards c ON c.card_id = s.card_id ORDER BY s.ts DESC LIMIT ?""", (limit,))
+               LEFT JOIN cards c ON c.card_id = s.card_id
+               WHERE s.cleared = 0 ORDER BY s.ts DESC LIMIT ?""", (limit,))
         return [dict(r) for r in rows]
+
+    @app.post("/api/signals/clear")
+    def clear_signals():
+        """Hide every signal on the dashboard. They stay stored, so the alert
+        cooldown still applies and cleared signals don't pop straight back."""
+        cur = conn.execute("UPDATE signals SET cleared = 1 WHERE cleared = 0")
+        conn.commit()
+        return {"cleared": cur.rowcount}
 
     @app.get("/api/trades")
     def list_trades():

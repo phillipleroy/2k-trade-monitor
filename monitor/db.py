@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS signals (
     confidence TEXT,
     basis    TEXT,
     ends_at  REAL,
-    version  INTEGER
+    version  INTEGER,
+    cleared  INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS app_state (
     key   TEXT PRIMARY KEY,
@@ -124,7 +125,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE cards ADD COLUMN {col} {typ}")
     scols = {r["name"] for r in conn.execute("PRAGMA table_info(signals)")}
     for col, typ in (("detail", "TEXT"), ("confidence", "TEXT"), ("basis", "TEXT"),
-                     ("ends_at", "REAL"), ("version", "INTEGER")):
+                     ("ends_at", "REAL"), ("version", "INTEGER"),
+                     ("cleared", "INTEGER NOT NULL DEFAULT 0")):
         if col not in scols:
             conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {typ}")
     conn.commit()
