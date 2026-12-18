@@ -190,7 +190,11 @@ let gridStep = 60;
 function points(rows, pick = 'last') {
   const byTime = new Map();
   for (const o of rows) {
-    const t = local(Math.floor(o.ts / gridStep) * gridStep); const prev = byTime.get(t);
+    let t = local(Math.floor(o.ts / gridStep) * gridStep);
+    // Sales sharing a slot (2KDB rounds sale times to the hour) each keep their
+    // own dot: later ones move to the next free slot.
+    if (pick === 'spread') { while (byTime.has(t)) t += gridStep; byTime.set(t, o.price); continue; }
+    const prev = byTime.get(t);
     byTime.set(t, prev === undefined ? o.price : pick === 'min' ? Math.min(prev, o.price) : pick === 'max' ? Math.max(prev, o.price) : o.price);
   }
   return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }));
@@ -272,7 +276,7 @@ function renderChart() {
   // Fair line uses sales from before the window too, so it starts at a real level.
   const allSales = h.observations.filter((o) => o.kind === 'sale' && bucketMatches(o, chartBucket)).sort((a, b) => a.ts - b.ts);
   const fair = fairLine(allSales, 48).filter((p) => p.ts >= since);
-  series.sold.setData(points(sales));
+  series.sold.setData(points(sales, 'spread'));
   series.fair.setData(points(fair));
   series.avg.setData(points(rows.filter((o) => o.kind === 'avg_sale')));
   series.buyNow.setData(offerLine(mine.concat(rows.filter((o) => o.kind === 'min_buyout' && chartBucket === 'any')), ['buy_now', 'min_buyout'], 'min'));
