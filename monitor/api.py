@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import tempfile
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -54,7 +56,11 @@ class WatchIn(BaseModel):
 
 def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastAPI:
     s = settings or Settings.from_env()
-    conn = db.connect(s.db_path)
+    path = s.db_path
+    if path == ":memory:":  # tests: a throwaway file so every thread sees the same data
+        fd, path = tempfile.mkstemp(suffix=".db", prefix="trade-monitor-")
+        os.close(fd)
+    conn = db.ThreadLocalConnection(path)
     log.info("card list: %d cards loaded", db.load_catalog(conn))
     lock = threading.Lock()
     state = {"last_cycle": None, "last_result": None}

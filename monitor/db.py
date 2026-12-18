@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -60,15 +61,51 @@ CREATE INDEX IF NOT EXISTS signals_key ON signals(kind, card_id, bucket, ts);
 """
 
 
+def _open(path: str, check_same_thread: bool = True) -> sqlite3.Connection:
+    conn = sqlite3.connect(path, check_same_thread=check_same_thread, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
 def connect(path: str) -> sqlite3.Connection:
+    """Open the database and make sure the schema is current.
+
+    The returned connection must be used from one thread at a time. For
+    multi-threaded code (the web server), use ThreadLocalConnection.
+    """
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
+    conn = _open(path, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
     _migrate(conn)
     return conn
+
+
+class ThreadLocalConnection:
+    """Gives each thread its own sqlite3 connection to the same file.
+
+    sqlite3 connections are not safe to share between threads; the web server
+    answers requests on a thread pool and the poller runs on another thread.
+    WAL mode lets readers and one writer work at the same time.
+    """
+
+    def __init__(self, path: str):
+        if path == ":memory:":
+            raise ValueError("ThreadLocalConnection needs a file path, not :memory:")
+        connect(path).close()  # create/migrate once
+        self.path = path
+        self._local = threading.local()
+
+    def get(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._local.conn = _open(self.path)
+        return conn
+
+    def __getattr__(self, name):
+        return getattr(self.get(), name)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
