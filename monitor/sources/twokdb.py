@@ -78,7 +78,8 @@ def check_response(status: int | None, title: str, html: str) -> None:
 
 
 def fetch(timeout_ms: int = 30000) -> list[Observation]:
-    from playwright.sync_api import sync_playwright  # optional dependency
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout  # optional dependency
+    from playwright.sync_api import sync_playwright
 
     observations: list[Observation] = []
     with sync_playwright() as p:
@@ -86,8 +87,15 @@ def fetch(timeout_ms: int = 30000) -> list[Observation]:
         try:
             page = browser.new_page(user_agent=USER_AGENT)
             for url, mode in ((MARKET_URL, "market"), (LISTINGS_URL, "listings")):
-                resp = page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+                # Check the answer as soon as the page arrives: a bot-check page
+                # may never settle, so waiting for the network first would hide it.
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
                 check_response(resp.status if resp else None, page.title(), page.content())
+                try:
+                    page.wait_for_load_state("networkidle", timeout=timeout_ms)
+                except PlaywrightTimeout:
+                    pass  # some pages keep a connection open; the selector wait below decides
+                check_response(None, page.title(), page.content())
                 page.wait_for_selector('main a[href^="/player/"]', timeout=timeout_ms)
                 rows = page.evaluate(EXTRACT_JS)
                 now = time.time()

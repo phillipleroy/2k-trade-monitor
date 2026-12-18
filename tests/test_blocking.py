@@ -48,3 +48,31 @@ def test_resume_endpoint_clears_block():
     assert c.get("/api/status").json()["twokdb_blocked"]["reason"] == "HTTP 403"
     c.post("/api/collector/resume")
     assert c.get("/api/status").json()["twokdb_blocked"] is None
+
+
+def test_repeated_failures_pause_collector():
+    conn = db.connect(":memory:")
+    s = Settings(db_path=":memory:", twokdb_enabled=True, ntfy_topic="")
+    calls = []
+
+    def hanging_fetch():
+        calls.append(1)
+        raise TimeoutError("Timeout 30000ms exceeded")
+
+    for _ in range(5):
+        service.collect(conn, s, fetch=hanging_fetch)
+    assert len(calls) == service.MAX_FAILS_IN_A_ROW
+    assert "failed checks in a row" in db.get_state(conn, service.BLOCK_KEY)["reason"]
+
+
+def test_a_success_resets_the_failure_count():
+    conn = db.connect(":memory:")
+    s = Settings(db_path=":memory:", twokdb_enabled=True, ntfy_topic="")
+
+    def fail():
+        raise TimeoutError("t")
+
+    service.collect(conn, s, fetch=fail); service.collect(conn, s, fetch=fail)
+    service.collect(conn, s, fetch=lambda: [])
+    service.collect(conn, s, fetch=fail); service.collect(conn, s, fetch=fail)
+    assert db.get_state(conn, service.BLOCK_KEY) is None

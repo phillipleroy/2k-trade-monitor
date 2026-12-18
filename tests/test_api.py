@@ -87,4 +87,5 @@ def test_signal_has_fields_for_the_dashboard():
     assert sig["kind"] == "BUY" and sig["name"] == "Test Guy" and sig["theme"] == "DM"
     assert sig["detail"].startswith("Auction ending soon") and sig["ends_at"]
     assert sig["confidence"] == "high" and sig["basis"] == "2 sales"
-    assert sig["price"] == 6_300 and sig["fair"] == 10_000 and sig["profit"] == 2_700
+    # Max bid keeps the margin: 10,000 * 0.9 = 9,000 net, minus 500 minimum profit.
+    assert sig["price"] == 8_500 and sig["fair"] == 10_000 and sig["profit"] == 500

@@ -164,7 +164,10 @@ new ResizeObserver(() => chart.applyOptions({ width: $('#chart').clientWidth }))
 
 function toSeries(obs, kinds) {
   const byTime = new Map();
-  for (const o of obs) if (kinds.includes(o.kind)) byTime.set(Math.floor(o.ts), o.price); // one point per second
+  // The chart library draws timestamps as UTC; shift each point by the local
+  // offset so the axis shows your own clock time.
+  const local = (ts) => Math.floor(ts) - new Date(ts * 1000).getTimezoneOffset() * 60;
+  for (const o of obs) if (kinds.includes(o.kind)) byTime.set(local(o.ts), o.price); // one point per second
   return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }));
 }
 async function selectCard(id) {
@@ -254,7 +257,7 @@ function signalCard(s) {
   if (s.price !== null || s.fair !== null || s.profit !== null) {
     const stats = el('div', undefined, 'sig-stats');
     if (s.kind === 'BUY') {
-      stats.appendChild(stat('Pay up to', fmt(s.price)));
+      stats.appendChild(stat(s.ends_at ? 'Max bid' : 'Buy now at', fmt(s.price)));
       stats.appendChild(stat('Fair value', fmt(s.fair)));
     } else if (s.kind.startsWith('SELL')) {
       stats.appendChild(stat('Worth now', fmt(s.fair)));
@@ -263,7 +266,7 @@ function signalCard(s) {
     }
     if (s.profit !== null && s.profit !== undefined) {
       const roi = s.price ? ` (${s.profit >= 0 ? '+' : ''}${Math.round((s.profit / (s.kind === 'BUY' ? s.price : (s.price - s.profit) || s.price)) * 100)}%)` : '';
-      stats.appendChild(stat('Profit after tax', `${s.profit >= 0 ? '+' : ''}${fmt(s.profit)}${s.kind === 'BUY' ? roi : ''}`, s.profit >= 0 ? 'up' : 'down'));
+      stats.appendChild(stat(s.kind === 'BUY' && s.ends_at ? 'Profit at max bid' : 'Profit after tax', `${s.profit >= 0 ? '+' : ''}${fmt(s.profit)}${s.kind === 'BUY' ? roi : ''}`, s.profit >= 0 ? 'up' : 'down'));
     }
     li.appendChild(stats);
   }

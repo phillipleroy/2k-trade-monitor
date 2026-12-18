@@ -20,8 +20,13 @@ DROP_WARNING = "DROP_WARNING"
 WATCH_UP = "WATCH_TRENDING_UP"
 
 # Guess: to win an auction you usually need to beat the current bid by a few
-# percent. Used to estimate your real cost when the signal is on a live bid.
+# percent. A live auction is only flagged if current bid x this still fits
+# under the maximum bid that keeps your margin.
 OUTBID_MARKUP = 1.05
+
+# Bump when signal logic changes in a way that makes older stored signals
+# wrong; older signals then no longer block new ones through the cooldown.
+SIGNAL_VERSION = 2
 
 
 @dataclass
@@ -185,30 +190,39 @@ def buy_signals(conn: sqlite3.Connection, s: Settings, now: float) -> list[Signa
         (BID, BUY_NOW, MIN_BUYOUT, fresh_since)).fetchall()
     out = []
     for r in rows:
-        if r["kind"] == BID:
-            if r["ends_at"] is None or not (now <= r["ends_at"] <= now + s.ending_soon_minutes * 60):
+        is_bid = r["kind"] == BID
+        if is_bid and (r["ends_at"] is None
+                       or not (now <= r["ends_at"] <= now + s.ending_soon_minutes * 60)):
+            continue
+        fv = fair_value(conn, r["card_id"], r["bucket"], now, s)
+        if not usable_for_signals(fv, s):
+            continue
+        net = fv.price * (1 - s.ah_tax)  # what reselling at fair value brings in
+        if is_bid:
+            # Highest bid that still leaves your margin: profit >= min_profit and
+            # profit >= min_roi of what you pay.
+            max_bid = int(min(net - s.min_profit, net / (1 + s.min_roi)))
+            # Only worth flagging if you can still outbid at or under that ceiling.
+            if r["price"] * OUTBID_MARKUP > max_bid:
                 continue
-            cost = int(r["price"] * OUTBID_MARKUP)
-            how = f"auction ending soon, current bid {r['price']:,}"
-            detail = f"Auction ending soon · current bid {r['price']:,} · bid up to ~{cost:,}"
+            cost = max_bid
+            how = f"auction ending soon, current bid {r['price']:,}, bid up to {max_bid:,}"
+            detail = f"Auction ending soon · current bid {r['price']:,} · don't bid over {max_bid:,}"
         else:
             cost = r["price"]
             how = f"Buy Now at {cost:,}" if r["kind"] == BUY_NOW else f"lowest buyout ~{cost:,}"
             detail = f"Buy Now {cost:,}" if r["kind"] == BUY_NOW else f"Lowest buyout ~{cost:,}"
-        fv = fair_value(conn, r["card_id"], r["bucket"], now, s)
-        if not usable_for_signals(fv, s):
-            continue
-        profit = int(fv.price * (1 - s.ah_tax) - cost)
+        profit = int(net - cost)
         if profit >= s.min_profit and profit >= cost * s.min_roi:
             conf = {"high": "", "low": " (low confidence: badge mix)",
                     "average": " (based on 2KDB's average, not individual sales)"}[fv.confidence]
             out.append(Signal(
                 BUY, r["card_id"], r["bucket"], price=cost, fair=fv.price, profit=profit,
                 detail=detail, confidence=fv.confidence, basis=fv.describe(),
-                ends_at=r["ends_at"] if r["kind"] == BID else None,
+                ends_at=r["ends_at"] if is_bid else None,
                 message=(f"BUY {_name(conn, r['card_id'])}{_bucket_label(r['bucket'])}: {how}. "
                          f"Fair value ~{fv.price:,} ({fv.describe()}). "
-                         f"Est. profit after tax ~{profit:,} MTP{conf}.")))
+                         f"Profit after tax at that price ~{profit:,} MTP{conf}.")))
     return out
 
 
@@ -281,15 +295,17 @@ def record(conn: sqlite3.Connection, signals: list[Signal], s: Settings, now: fl
     since = now - s.alert_cooldown_hours * 3600
     for sig in signals:
         dup = conn.execute(
-            "SELECT 1 FROM signals WHERE kind = ? AND card_id = ? AND bucket = ? AND ts >= ?",
-            (sig.kind, sig.card_id, sig.bucket, since)).fetchone()
+            "SELECT 1 FROM signals WHERE kind = ? AND card_id = ? AND bucket = ? AND ts >= ?"
+            " AND version = ?",
+            (sig.kind, sig.card_id, sig.bucket, since, SIGNAL_VERSION)).fetchone()
         if dup:
             continue
         conn.execute(
             "INSERT INTO signals (ts, card_id, bucket, kind, price, fair, profit, message,"
-            " detail, confidence, basis, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " detail, confidence, basis, ends_at, version)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (now, sig.card_id, sig.bucket, sig.kind, sig.price, sig.fair, sig.profit, sig.message,
-             sig.detail, sig.confidence, sig.basis, sig.ends_at))
+             sig.detail, sig.confidence, sig.basis, sig.ends_at, SIGNAL_VERSION))
         new.append(sig)
     conn.commit()
     return new

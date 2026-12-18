@@ -12,6 +12,10 @@ log = logging.getLogger(__name__)
 
 
 BLOCK_KEY = "twokdb_blocked"
+FAIL_KEY = "twokdb_failures"
+# Pages that hang (for example a bot check that never finishes loading) look
+# like timeouts, not blocks; stop after this many failures in a row.
+MAX_FAILS_IN_A_ROW = 3
 
 
 def collect(conn: sqlite3.Connection, s: Settings, fetch=None) -> int:
@@ -29,9 +33,19 @@ def collect(conn: sqlite3.Connection, s: Settings, fetch=None) -> int:
                          f"2KDB refused the price check ({e}). The collector is paused "
                          "until you press Resume on the dashboard.", s)
         return 0
-    except Exception as e:  # network, layout change, missing browser
-        log.warning("2KDB collection failed: %s", e)
+    except Exception as e:  # network, layout change, missing browser, timeouts
+        fails = (db.get_state(conn, FAIL_KEY) or {}).get("count", 0) + 1
+        db.set_state(conn, FAIL_KEY, {"count": fails, "last": str(e)[:200]})
+        log.warning("2KDB collection failed (%d in a row): %s", fails, e)
+        if fails >= MAX_FAILS_IN_A_ROW:
+            reason = f"{fails} failed checks in a row (last: {str(e)[:120]})"
+            db.set_state(conn, BLOCK_KEY, {"reason": reason, "at": time.time()})
+            db.set_state(conn, FAIL_KEY, None)
+            alerts.send_text("2KDB checks keep failing",
+                             f"The collector is paused after {reason}. Press Resume on the "
+                             "dashboard to try again.", s)
         return 0
+    db.set_state(conn, FAIL_KEY, None)
     return db.insert_observations(conn, obs)
 
 

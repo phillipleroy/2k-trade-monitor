@@ -52,7 +52,8 @@ def test_bid_signal_only_when_ending_soon():
         Observation(CARD, BID, 50_001, now, source="test", ends_at=now + 3600),
     ])
     buys = signals.buy_signals(conn, s, now)
-    assert len(buys) == 1 and buys[0].price == int(50_000 * signals.OUTBID_MARKUP)
+    # Max bid = min(90,000 - 1,000, 90,000 / 1.05) = 85,714; profit is measured at that bid.
+    assert len(buys) == 1 and buys[0].price == 85_714 and buys[0].profit == 90_000 - 85_714
 
 
 def test_take_profit_and_pnl():
@@ -128,3 +129,24 @@ def test_same_scraped_sale_seen_on_two_polls_is_stored_once():
     other = Observation(CARD, SALE, 1_347_750, now - 6 * 3600, badges=Badges(lgd=1), source="2kdb")
     db.insert_observations(conn, [first]); db.insert_observations(conn, [later, other])
     assert len(signals._sale_prices(conn, CARD.card_id, None, 0)) == 2
+
+
+def test_bid_signal_shows_ceiling_not_current_bid():
+    """Worth 6,690 with a 900 bid: advise the most you should bid, not 945."""
+    conn = db.connect(":memory:"); s = settings(min_profit=1000, min_roi=0.05); now = time.time()
+    seed_sales(conn, now, [6_690] * 3)
+    db.insert_observations(conn, [Observation(CARD, BID, 900, now, source="test", ends_at=now + 60)])
+    [sig] = signals.buy_signals(conn, s, now)
+    assert sig.price == 5_021 and sig.profit == 1_000  # 6,690 * 0.9 = 6,021 net
+    # A bid already above the ceiling is not flagged.
+    conn2 = db.connect(":memory:"); seed_sales(conn2, now, [6_690] * 3)
+    db.insert_observations(conn2, [Observation(CARD, BID, 5_000, now, source="test", ends_at=now + 60)])
+    assert signals.buy_signals(conn2, s, now) == []
+
+
+def test_old_version_signals_do_not_block_new_ones():
+    conn = db.connect(":memory:"); s = settings(alert_cooldown_hours=6); now = time.time()
+    conn.execute("INSERT INTO signals (ts, card_id, bucket, kind, message) VALUES (?, ?, 'plain', 'BUY', 'old')",
+                 (now, CARD.card_id))
+    sig = signals.Signal(signals.BUY, CARD.card_id, "plain", "new")
+    assert len(signals.record(conn, [sig], s, now + 60)) == 1
