@@ -44,10 +44,19 @@ def test_card_list_is_searchable(tmp_path, monkeypatch):
         {"id": "1", "name": "LaMelo Ball", "ovr": 96, "theme": "MAGMA", "collection": "Season 3"},
         {"id": "2", "name": "Allen Iverson", "ovr": 98, "theme": "GOAT", "collection": "Welcome to MyTEAM"},
     ]))
-    monkeypatch.setattr(db, "CATALOG", cat)
     monkeypatch.setattr(db.load_catalog, "__defaults__", (cat,))
     c = client()
     names = [x["name"] for x in c.get("/api/cards").json()]
     assert names == ["Allen Iverson", "LaMelo Ball"]  # highest OVR first
     assert [x["name"] for x in c.get("/api/cards?q=season").json()] == ["LaMelo Ball"]
     assert [x["card_id"] for x in c.get("/api/cards?q=melo").json()] == ["2kdb:1"]
+
+
+def test_bundled_card_list_loads_and_filters_tradeable():
+    c = client()
+    all_cards = c.get("/api/cards?limit=2000").json()
+    assert len(all_cards) == 1501
+    tradeable = c.get("/api/cards?limit=2000&tradeable=true").json()
+    assert len(tradeable) == 1109
+    tatum = c.get("/api/cards?q=Jayson Tatum&limit=50").json()
+    assert any(x["card_id"] == "2kdb:2755173" and x["theme"] == "MAGMA" for x in tatum)

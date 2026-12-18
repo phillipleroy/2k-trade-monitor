@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS cards (
     ovr     INTEGER,
     theme   TEXT,
     watched INTEGER NOT NULL DEFAULT 0,
-    collection TEXT
+    collection TEXT,
+    auctionable INTEGER
 );
 CREATE TABLE IF NOT EXISTS observations (
     id         INTEGER PRIMARY KEY,
@@ -71,16 +72,17 @@ def connect(path: str) -> sqlite3.Connection:
 
 def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(cards)")}
-    if "collection" not in cols:  # databases created by v0.1.0
-        conn.execute("ALTER TABLE cards ADD COLUMN collection TEXT")
-        conn.commit()
+    for col, typ in (("collection", "TEXT"), ("auctionable", "INTEGER")):
+        if col not in cols:  # databases created by older versions
+            conn.execute(f"ALTER TABLE cards ADD COLUMN {col} {typ}")
+    conn.commit()
 
 
 CATALOG = Path(__file__).parent / "data" / "cards_27.json"
 
 
 def load_catalog(conn: sqlite3.Connection, path: Path | str = CATALOG) -> int:
-    """Load a card list (JSON array of {id, name, ovr, theme, collection}).
+    """Load a card list (JSON array of {id, name, ovr, theme, collection, auctionable}).
 
     Cards are keyed by their 2KDB id so prices from 2KDB attach to them later.
     Existing cards keep their watchlist flag and observations.
@@ -92,13 +94,16 @@ def load_catalog(conn: sqlite3.Connection, path: Path | str = CATALOG) -> int:
     rows = json.loads(path.read_text())
     for r in rows:
         conn.execute(
-            """INSERT INTO cards (card_id, name, ovr, theme, collection) VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO cards (card_id, name, ovr, theme, collection, auctionable)
+               VALUES (?, ?, ?, ?, ?, ?)
                ON CONFLICT(card_id) DO UPDATE SET
                  name = excluded.name,
                  ovr = COALESCE(excluded.ovr, cards.ovr),
                  theme = COALESCE(excluded.theme, cards.theme),
-                 collection = COALESCE(excluded.collection, cards.collection)""",
-            (f"2kdb:{r['id']}", r["name"], r.get("ovr"), r.get("theme"), r.get("collection")))
+                 collection = COALESCE(excluded.collection, cards.collection),
+                 auctionable = COALESCE(excluded.auctionable, cards.auctionable)""",
+            (f"2kdb:{r['id']}", r["name"], r.get("ovr"), r.get("theme"), r.get("collection"),
+             None if r.get("auctionable") is None else int(r["auctionable"])))
     conn.commit()
     return len(rows)
 

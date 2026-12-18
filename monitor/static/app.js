@@ -47,13 +47,14 @@ async function loadPortfolio() {
 // Cards ----------------------------------------------------------------
 async function loadCards() {
   const q = encodeURIComponent($('#search').value);
-  const cards = await api(`/api/cards?q=${q}&watched=${$('#only-watched').checked}`);
+  const cards = await api(`/api/cards?q=${q}&watched=${$('#only-watched').checked}&tradeable=${$('#only-tradeable').checked}`);
   const tb = $('#cards tbody'); tb.replaceChildren();
   for (const c of cards) {
     const star = el('span', c.watched ? '★' : '☆', 'star'); star.title = 'Watch';
     star.onclick = async (e) => { e.stopPropagation(); await api(`/api/cards/${encodeURIComponent(c.card_id)}/watch`, { method: 'POST', body: JSON.stringify({ watched: !c.watched }) }); loadCards(); };
     const name = el('div', cardLabel(c));
-    if (c.collection) name.appendChild(el('small', c.collection, 'muted sub'));
+    const sub = [c.collection, c.auctionable === 0 ? 'not tradeable' : null].filter(Boolean).join(' · ');
+    if (sub) name.appendChild(el('small', sub, 'muted sub'));
     const tr = row([star, name, fmt(c.fair), trendSpan(c.trend)]);
     if (selected === c.card_id) tr.className = 'sel';
     tr.onclick = () => selectCard(c.card_id);
@@ -128,6 +129,7 @@ $('#trade-form').onsubmit = async (e) => {
 };
 $('#search').oninput = () => loadCards();
 $('#only-watched').onchange = () => loadCards();
+$('#only-tradeable').onchange = () => loadCards();
 $('#poll').onclick = async () => { $('#poll').disabled = true; try { await api('/api/poll', { method: 'POST' }); await refresh(); } finally { $('#poll').disabled = false; } };
 $('#notify').onclick = async () => { if ('Notification' in window) { const p = await Notification.requestPermission(); $('#notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; } };
 if ('Notification' in window && Notification.permission === 'granted') $('#notify').textContent = 'Notifications on';

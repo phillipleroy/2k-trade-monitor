@@ -107,13 +107,15 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
         return cycle()
 
     @app.get("/api/cards")
-    def cards(q: str = "", watched: bool = False, limit: int = 100):
+    def cards(q: str = "", watched: bool = False, tradeable: bool = False, limit: int = 100):
         now = time.time()
         sql = """SELECT c.*, COUNT(o.id) AS n, MAX(o.ts) AS last_ts
                  FROM cards c LEFT JOIN observations o ON o.card_id = c.card_id
                  WHERE (c.name LIKE ? OR c.collection LIKE ? OR c.theme LIKE ?)"""
         if watched:
             sql += " AND c.watched = 1"
+        if tradeable:  # hide cards the catalog marks as unauctionable
+            sql += " AND COALESCE(c.auctionable, 1) = 1"
         sql += (" GROUP BY c.card_id ORDER BY c.watched DESC, (last_ts IS NULL), last_ts DESC,"
                 " c.ovr DESC, c.name LIMIT ?")
         like = f"%{q.strip()}%"

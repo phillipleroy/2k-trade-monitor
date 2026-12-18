@@ -36,6 +36,16 @@ Guesses to tune as you learn the market (all in `.env`):
 - Outbidding a live auction costs about 5% over the current bid.
 - Badge buckets: Legend count plus Hall of Fame count in steps of ten.
 
+## Card list
+
+`monitor/data/cards_27.json` holds all 1,501 2K27 MyTEAM cards (name, OVR, tier,
+collection, and whether it can be sold on the Auction House). It is a one-time
+copy of [2KDB's player list](https://2kdb.net/players/27) taken on 2026-12-18,
+loaded into the database every time the app starts. Card IDs match 2KDB's, so
+prices from the 2KDB collector attach to the right card later. Cards released
+after that date can be added by hand in the dashboard, or by loading a newer
+list with `trade-monitor import-cards path/to/cards.json`.
+
 ## Price data
 
 2K has no public price API. Two inputs are supported:
