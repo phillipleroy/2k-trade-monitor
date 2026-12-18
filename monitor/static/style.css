@@ -43,3 +43,8 @@ button { cursor:pointer; background:#21262d; } button:hover { border-color:var(-
 .tier[data-tier=PIXELCUT] { background:linear-gradient(135deg,#0f6e6e,#2fd3c6); color:#0d1117; }
 .tier[data-tier=GAMMA] { background:linear-gradient(135deg,#0b3d0b,#39ff14); color:#0d1117; }
 .tier[data-tier=GOAT] { background:linear-gradient(135deg,#000,#c9a227); }
+.search-wrap { position:relative; }
+#results { position:absolute; z-index:10; left:0; right:0; top:100%; margin:2px 0 0; padding:4px 0; list-style:none; background:#0d1117; border:1px solid var(--line); border-radius:6px; max-height:360px; overflow:auto; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+#results li { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; cursor:pointer; }
+#results li:hover, #results li.active { background:#1f2937; }
+#results li.none { cursor:default; }

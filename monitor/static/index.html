@@ -22,11 +22,14 @@
 
   <main>
     <section class="panel" id="cards-panel">
-      <h2>Cards</h2>
-      <input id="search" placeholder="Search player, tier or collection…">
-      <label class="check"><input type="checkbox" id="only-watched"> Watchlist only</label>
+      <h2>Watchlist</h2>
+      <div class="search-wrap">
+        <input id="search" placeholder="Search a player to add…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results">
+        <ul id="results" role="listbox" hidden></ul>
+      </div>
       <label class="check"><input type="checkbox" id="only-tradeable" checked> Tradeable cards only</label>
       <table id="cards"><thead><tr><th></th><th>Player</th><th>Fair</th><th>Trend</th></tr></thead><tbody></tbody></table>
+      <p id="empty-watchlist" class="muted" hidden>Your watchlist is empty. Search above and pick a card to add it.</p>
       <details>
         <summary>Add a card by hand</summary>
         <form id="card-form">

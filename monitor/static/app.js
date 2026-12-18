@@ -57,27 +57,87 @@ async function loadPortfolio() {
   }
 }
 
-// Cards ----------------------------------------------------------------
+// Watchlist + search ---------------------------------------------------
+function cardCell(c) {
+  const name = el('div');
+  name.className = 'cardcell';
+  name.appendChild(cardThumb(c));
+  const txt = el('div', cardLabel(c));
+  name.appendChild(txt);
+  const sub = [c.collection, c.auctionable === 0 ? 'not tradeable' : null].filter(Boolean).join(' · ');
+  if (sub) txt.appendChild(el('small', sub, 'muted sub'));
+  return name;
+}
+async function setWatched(cardId, watched) {
+  await api(`/api/cards/${encodeURIComponent(cardId)}/watch`, { method: 'POST', body: JSON.stringify({ watched }) });
+}
 async function loadCards() {
-  const q = encodeURIComponent($('#search').value);
-  const cards = await api(`/api/cards?q=${q}&watched=${$('#only-watched').checked}&tradeable=${$('#only-tradeable').checked}`);
+  const cards = await api('/api/cards?watched=true&limit=500');
   const tb = $('#cards tbody'); tb.replaceChildren();
+  $('#empty-watchlist').hidden = cards.length > 0;
+  $('#cards').hidden = cards.length === 0;
   for (const c of cards) {
-    const star = el('span', c.watched ? '★' : '☆', 'star'); star.title = 'Watch';
-    star.onclick = async (e) => { e.stopPropagation(); await api(`/api/cards/${encodeURIComponent(c.card_id)}/watch`, { method: 'POST', body: JSON.stringify({ watched: !c.watched }) }); loadCards(); };
-    const name = el('div');
-    name.className = 'cardcell';
-    name.appendChild(cardThumb(c));
-    const txt = el('div', cardLabel(c));
-    name.appendChild(txt);
-    const sub = [c.collection, c.auctionable === 0 ? 'not tradeable' : null].filter(Boolean).join(' · ');
-    if (sub) txt.appendChild(el('small', sub, 'muted sub'));
-    const tr = row([star, name, fmt(c.fair), trendSpan(c.trend)]);
+    const remove = el('span', '★', 'star'); remove.title = 'Remove from watchlist';
+    remove.onclick = async (e) => { e.stopPropagation(); await setWatched(c.card_id, false); loadCards(); };
+    const tr = row([remove, cardCell(c), fmt(c.fair), trendSpan(c.trend)]);
     if (selected === c.card_id) tr.className = 'sel';
     tr.onclick = () => selectCard(c.card_id);
     tb.appendChild(tr);
   }
 }
+
+let searchSeq = 0;
+let searchTimer = null;
+let activeIndex = -1;
+function hideResults() {
+  $('#results').hidden = true; $('#search').setAttribute('aria-expanded', 'false'); activeIndex = -1;
+}
+async function pickCard(c) {
+  await setWatched(c.card_id, true);
+  $('#search').value = ''; hideResults();
+  await loadCards();
+  selectCard(c.card_id);
+}
+async function runSearch() {
+  const q = $('#search').value.trim();
+  const ul = $('#results');
+  if (q.length < 2) { hideResults(); ul.replaceChildren(); return; }
+  const seq = ++searchSeq;
+  const cards = await api(`/api/cards?q=${encodeURIComponent(q)}&tradeable=${$('#only-tradeable').checked}&limit=15`);
+  if (seq !== searchSeq) return; // a newer search is on its way
+  ul.replaceChildren();
+  activeIndex = -1;
+  if (!cards.length) ul.appendChild(el('li', 'No cards found', 'muted none'));
+  for (const c of cards) {
+    const li = el('li'); li.setAttribute('role', 'option');
+    li.appendChild(cardCell(c));
+    if (c.watched) li.appendChild(el('span', '★', 'star'));
+    li.onmousedown = (e) => { e.preventDefault(); pickCard(c); };
+    li._card = c;
+    ul.appendChild(li);
+  }
+  ul.hidden = false; $('#search').setAttribute('aria-expanded', 'true');
+}
+function moveActive(step) {
+  const items = [...$('#results').children].filter((li) => li._card);
+  if (!items.length) return;
+  activeIndex = (activeIndex + step + items.length) % items.length;
+  items.forEach((li, i) => li.classList.toggle('active', i === activeIndex));
+  items[activeIndex].scrollIntoView({ block: 'nearest' });
+}
+$('#search').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 150); };
+$('#search').onkeydown = (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); moveActive(1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); moveActive(-1); }
+  else if (e.key === 'Enter') {
+    const items = [...$('#results').children].filter((li) => li._card);
+    const li = items[activeIndex >= 0 ? activeIndex : 0];
+    if (li) { e.preventDefault(); pickCard(li._card); }
+  } else if (e.key === 'Escape') hideResults();
+};
+$('#search').onblur = () => setTimeout(hideResults, 100);
+$('#search').onfocus = () => { if ($('#search').value.trim().length >= 2) runSearch(); };
+$('#only-tradeable').onchange = () => runSearch();
 
 // Chart ----------------------------------------------------------------
 const chart = LightweightCharts.createChart($('#chart'), {
@@ -134,6 +194,7 @@ async function loadSignals() {
 // Forms ----------------------------------------------------------------
 $('#card-form').onsubmit = async (e) => {
   e.preventDefault(); const c = await api('/api/cards', { method: 'POST', body: JSON.stringify(formData(e.target)) });
+  await setWatched(c.card_id, true);
   e.target.reset(); await loadCards(); selectCard(c.card_id);
 };
 $('#obs-form').onsubmit = async (e) => {
@@ -144,9 +205,6 @@ $('#trade-form').onsubmit = async (e) => {
   e.preventDefault(); await api('/api/trades', { method: 'POST', body: JSON.stringify({ card_id: selected, ...formData(e.target) }) });
   e.target.reset(); refresh();
 };
-$('#search').oninput = () => loadCards();
-$('#only-watched').onchange = () => loadCards();
-$('#only-tradeable').onchange = () => loadCards();
 $('#poll').onclick = async () => { $('#poll').disabled = true; try { await api('/api/poll', { method: 'POST' }); await refresh(); } finally { $('#poll').disabled = false; } };
 $('#notify').onclick = async () => { if ('Notification' in window) { const p = await Notification.requestPermission(); $('#notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; } };
 if ('Notification' in window && Notification.permission === 'granted') $('#notify').textContent = 'Notifications on';
