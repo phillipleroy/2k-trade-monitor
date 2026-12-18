@@ -18,6 +18,19 @@ function formData(form) {
   return o;
 }
 function cardLabel(c) { return [c.name, c.ovr ? `${c.ovr}` : null, c.theme ? `(${c.theme})` : null].filter(Boolean).join(' '); }
+// Card art when the card list has an image link; otherwise a colored tier badge.
+function cardThumb(c) {
+  if (c.image_url && c.image_url.startsWith('https://')) {
+    const img = document.createElement('img');
+    img.src = c.image_url; img.alt = ''; img.loading = 'lazy'; img.className = 'thumb';
+    return img;
+  }
+  const tier = (c.theme || '').toUpperCase();
+  const b = el('span', tier ? tier.slice(0, 3) : '–', 'tier');
+  b.dataset.tier = tier.replace(/[^A-Z]/g, '');
+  b.title = tier || 'Unknown tier';
+  return b;
+}
 function trendSpan(t) {
   if (t === null || t === undefined) return el('span', '–', 'muted');
   return el('span', `${t > 0 ? '+' : ''}${(t * 100).toFixed(1)}%`, t >= 0 ? 'up' : 'down');
@@ -52,9 +65,13 @@ async function loadCards() {
   for (const c of cards) {
     const star = el('span', c.watched ? '★' : '☆', 'star'); star.title = 'Watch';
     star.onclick = async (e) => { e.stopPropagation(); await api(`/api/cards/${encodeURIComponent(c.card_id)}/watch`, { method: 'POST', body: JSON.stringify({ watched: !c.watched }) }); loadCards(); };
-    const name = el('div', cardLabel(c));
+    const name = el('div');
+    name.className = 'cardcell';
+    name.appendChild(cardThumb(c));
+    const txt = el('div', cardLabel(c));
+    name.appendChild(txt);
     const sub = [c.collection, c.auctionable === 0 ? 'not tradeable' : null].filter(Boolean).join(' · ');
-    if (sub) name.appendChild(el('small', sub, 'muted sub'));
+    if (sub) txt.appendChild(el('small', sub, 'muted sub'));
     const tr = row([star, name, fmt(c.fair), trendSpan(c.trend)]);
     if (selected === c.card_id) tr.className = 'sel';
     tr.onclick = () => selectCard(c.card_id);
@@ -83,7 +100,7 @@ function toSeries(obs, kinds) {
 async function selectCard(id) {
   selected = id;
   const h = await api(`/api/cards/${encodeURIComponent(id)}/history`);
-  $('#chart-title').textContent = cardLabel(h.card);
+  $('#chart-title').replaceChildren(cardThumb(h.card), document.createTextNode(' ' + cardLabel(h.card)));
   series.sale.setData(toSeries(h.observations, ['sale']));
   series.avg_sale.setData(toSeries(h.observations, ['avg_sale']));
   series.ask.setData(toSeries(h.observations, ['buy_now', 'min_buyout', 'bid']));

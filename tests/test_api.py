@@ -60,3 +60,17 @@ def test_bundled_card_list_loads_and_filters_tradeable():
     assert len(tradeable) == 1109
     tatum = c.get("/api/cards?q=Jayson Tatum&limit=50").json()
     assert any(x["card_id"] == "2kdb:2755173" and x["theme"] == "MAGMA" for x in tatum)
+
+
+def test_card_list_keeps_only_https_image_links(tmp_path):
+    import json
+    from monitor import db
+    cat = tmp_path / "cards.json"
+    cat.write_text(json.dumps([
+        {"id": "1", "name": "A", "image_url": "https://example.com/a.png"},
+        {"id": "2", "name": "B", "image_url": "javascript:alert(1)"},
+    ]))
+    conn = db.connect(":memory:")
+    db.load_catalog(conn, cat)
+    rows = dict(conn.execute("SELECT card_id, image_url FROM cards").fetchall())
+    assert rows == {"2kdb:1": "https://example.com/a.png", "2kdb:2": None}

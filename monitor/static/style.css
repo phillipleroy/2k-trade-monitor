@@ -27,3 +27,19 @@ button { cursor:pointer; background:#21262d; } button:hover { border-color:var(-
 #signals time { display:block; font-size:11px; color:var(--muted); }
 .star { color:var(--warn); }
 .sub { display:block; font-size:11px; white-space:normal; }
+.cardcell { display:flex; gap:8px; align-items:center; }
+.thumb { width:28px; height:38px; object-fit:cover; border-radius:3px; }
+.tier { display:inline-block; min-width:34px; text-align:center; font-size:10px; font-weight:700; letter-spacing:.03em; padding:3px 4px; border-radius:4px; background:#30363d; color:#fff; }
+.tier[data-tier=EMERALD] { background:#1f7a46; }
+.tier[data-tier=SAPPHIRE] { background:#1f4fa8; }
+.tier[data-tier=RUBY] { background:#a3172b; }
+.tier[data-tier=GOLD] { background:#a37b12; }
+.tier[data-tier=AMETHYST] { background:#6b2fa3; }
+.tier[data-tier=DIAMOND] { background:#3aa6c9; color:#0d1117; }
+.tier[data-tier=PD] { background:#e07bb5; color:#0d1117; }
+.tier[data-tier=OPAL] { background:linear-gradient(135deg,#7ad,#d7a,#ad7); color:#0d1117; }
+.tier[data-tier=DM] { background:linear-gradient(135deg,#2a1240,#6b2fa3); }
+.tier[data-tier=MAGMA] { background:linear-gradient(135deg,#7a1300,#ff5a1f); }
+.tier[data-tier=PIXELCUT] { background:linear-gradient(135deg,#0f6e6e,#2fd3c6); color:#0d1117; }
+.tier[data-tier=GAMMA] { background:linear-gradient(135deg,#0b3d0b,#39ff14); color:#0d1117; }
+.tier[data-tier=GOAT] { background:linear-gradient(135deg,#000,#c9a227); }

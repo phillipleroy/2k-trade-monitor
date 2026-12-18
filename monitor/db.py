@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS cards (
     theme   TEXT,
     watched INTEGER NOT NULL DEFAULT 0,
     collection TEXT,
-    auctionable INTEGER
+    auctionable INTEGER,
+    image_url TEXT
 );
 CREATE TABLE IF NOT EXISTS observations (
     id         INTEGER PRIMARY KEY,
@@ -72,7 +73,7 @@ def connect(path: str) -> sqlite3.Connection:
 
 def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(cards)")}
-    for col, typ in (("collection", "TEXT"), ("auctionable", "INTEGER")):
+    for col, typ in (("collection", "TEXT"), ("auctionable", "INTEGER"), ("image_url", "TEXT")):
         if col not in cols:  # databases created by older versions
             conn.execute(f"ALTER TABLE cards ADD COLUMN {col} {typ}")
     conn.commit()
@@ -94,16 +95,19 @@ def load_catalog(conn: sqlite3.Connection, path: Path | str = CATALOG) -> int:
     rows = json.loads(path.read_text())
     for r in rows:
         conn.execute(
-            """INSERT INTO cards (card_id, name, ovr, theme, collection, auctionable)
-               VALUES (?, ?, ?, ?, ?, ?)
+            """INSERT INTO cards (card_id, name, ovr, theme, collection, auctionable, image_url)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(card_id) DO UPDATE SET
                  name = excluded.name,
                  ovr = COALESCE(excluded.ovr, cards.ovr),
                  theme = COALESCE(excluded.theme, cards.theme),
                  collection = COALESCE(excluded.collection, cards.collection),
-                 auctionable = COALESCE(excluded.auctionable, cards.auctionable)""",
+                 auctionable = COALESCE(excluded.auctionable, cards.auctionable),
+                 image_url = COALESCE(excluded.image_url, cards.image_url)""",
             (f"2kdb:{r['id']}", r["name"], r.get("ovr"), r.get("theme"), r.get("collection"),
-             None if r.get("auctionable") is None else int(r["auctionable"])))
+             None if r.get("auctionable") is None else int(r["auctionable"]),
+             # Optional card art link; only https links are kept.
+             r["image_url"] if str(r.get("image_url", "")).startswith("https://") else None))
     conn.commit()
     return len(rows)
 
