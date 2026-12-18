@@ -1,0 +1,121 @@
+"""SQLite storage. One file, no server."""
+from __future__ import annotations
+
+import sqlite3
+import time
+from pathlib import Path
+
+from .models import Badges, Card, Observation
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cards (
+    card_id TEXT PRIMARY KEY,
+    name    TEXT NOT NULL,
+    ovr     INTEGER,
+    theme   TEXT,
+    watched INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS observations (
+    id         INTEGER PRIMARY KEY,
+    card_id    TEXT NOT NULL REFERENCES cards(card_id),
+    kind       TEXT NOT NULL,
+    price      INTEGER NOT NULL,
+    ts         REAL NOT NULL,
+    bucket     TEXT NOT NULL,
+    lgd        INTEGER, hof INTEGER, gld INTEGER,
+    source     TEXT NOT NULL,
+    ends_at    REAL,
+    bids       INTEGER,
+    prev_price INTEGER,
+    volume     INTEGER,
+    seen_at    REAL NOT NULL,
+    UNIQUE (card_id, kind, price, bucket, source, ts)
+);
+CREATE INDEX IF NOT EXISTS obs_card_ts ON observations(card_id, bucket, ts);
+CREATE TABLE IF NOT EXISTS trades (
+    id      INTEGER PRIMARY KEY,
+    card_id TEXT NOT NULL REFERENCES cards(card_id),
+    bucket  TEXT NOT NULL DEFAULT 'plain',
+    side    TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+    price   INTEGER NOT NULL,
+    ts      REAL NOT NULL,
+    note    TEXT
+);
+CREATE TABLE IF NOT EXISTS signals (
+    id       INTEGER PRIMARY KEY,
+    ts       REAL NOT NULL,
+    card_id  TEXT NOT NULL,
+    bucket   TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    price    INTEGER,
+    fair     INTEGER,
+    profit   INTEGER,
+    message  TEXT NOT NULL,
+    alerted  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS signals_key ON signals(kind, card_id, bucket, ts);
+"""
+
+
+def connect(path: str) -> sqlite3.Connection:
+    if path != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def upsert_card(conn: sqlite3.Connection, card: Card) -> None:
+    conn.execute(
+        """INSERT INTO cards (card_id, name, ovr, theme) VALUES (?, ?, ?, ?)
+           ON CONFLICT(card_id) DO UPDATE SET
+             name = excluded.name,
+             ovr = COALESCE(excluded.ovr, cards.ovr),
+             theme = COALESCE(excluded.theme, cards.theme)""",
+        (card.card_id, card.name, card.ovr, card.theme),
+    )
+
+
+def _round_ts(obs: Observation) -> float:
+    # Scraped sales carry relative times ("6 hours ago") that drift between
+    # polls; round them to the hour so the same sale isn't stored twice.
+    # Manual entries and snapshot kinds keep their exact time.
+    from .models import SALE
+    if obs.kind == SALE and obs.source != "manual":
+        return round(obs.ts / 3600) * 3600
+    return obs.ts
+
+
+def insert_observations(conn: sqlite3.Connection, observations: list[Observation]) -> int:
+    now = time.time()
+    added = 0
+    for o in observations:
+        upsert_card(conn, o.card)
+        b = o.badges
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO observations
+               (card_id, kind, price, ts, bucket, lgd, hof, gld, source,
+                ends_at, bids, prev_price, volume, seen_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (o.card.card_id, o.kind, o.price, _round_ts(o), o.bucket,
+             b.lgd if b else None, b.hof if b else None, b.gld if b else None,
+             o.source, o.ends_at, o.bids, o.prev_price, o.volume, now),
+        )
+        added += cur.rowcount
+    conn.commit()
+    return added
+
+
+def row_to_obs(row: sqlite3.Row, card: Card | None = None) -> Observation:
+    badges = None if row["lgd"] is None else Badges(row["lgd"], row["hof"], row["gld"])
+    card = card or Card(row["card_id"], row["name"] if "name" in row.keys() else row["card_id"])
+    return Observation(card=card, kind=row["kind"], price=row["price"], ts=row["ts"],
+                       badges=badges, source=row["source"], ends_at=row["ends_at"],
+                       bids=row["bids"], prev_price=row["prev_price"], volume=row["volume"])
+
+
+def get_card(conn: sqlite3.Connection, card_id: str) -> Card | None:
+    r = conn.execute("SELECT * FROM cards WHERE card_id = ?", (card_id,)).fetchone()
+    return Card(r["card_id"], r["name"], r["ovr"], r["theme"]) if r else None

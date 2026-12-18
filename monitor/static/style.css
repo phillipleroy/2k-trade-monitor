@@ -1,0 +1,28 @@
+:root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e; --up:#3fb950; --down:#f85149; --accent:#58a6ff; --warn:#d29922; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui, -apple-system, Segoe UI, sans-serif; }
+header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); }
+h1 { font-size:18px; margin:0; } h2 { font-size:14px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 10px; } h3 { font-size:13px; margin:12px 0 6px; }
+.stats { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+.stats span { display:block; font-size:11px; color:var(--muted); } .stats b { font-size:16px; }
+.rule { margin:0; padding:6px 20px; font-size:12px; color:var(--warn); border-bottom:1px solid var(--line); }
+main { display:grid; grid-template-columns: 320px 1fr 360px; gap:12px; padding:12px; }
+.panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+.wide { grid-column: 1 / -1; }
+@media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--muted); font-weight:500; font-size:12px; }
+#cards tbody tr { cursor:pointer; } #cards tbody tr:hover, #cards tr.sel { background:#1f2937; }
+#cards-panel { max-height: 80vh; overflow:auto; }
+.up { color:var(--up); } .down { color:var(--down); } .muted { color:var(--muted); }
+input, select, button { background:#0d1117; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; margin:2px 0; }
+input[type=number] { width:90px; } #search { width:100%; }
+button { cursor:pointer; background:#21262d; } button:hover { border-color:var(--accent); }
+.check { display:block; margin:6px 0; color:var(--muted); }
+#chart { height:320px; }
+#signals { list-style:none; margin:0; padding:0; max-height:70vh; overflow:auto; }
+#signals li { padding:8px; border-left:3px solid var(--line); margin-bottom:8px; background:#0d1117; border-radius:4px; }
+#signals li.BUY { border-color:var(--up); } #signals li.SELL_TAKE_PROFIT { border-color:var(--accent); }
+#signals li.SELL_STOP_LOSS { border-color:var(--down); } #signals li.DROP_WARNING { border-color:var(--warn); }
+#signals time { display:block; font-size:11px; color:var(--muted); }
+.star { color:var(--warn); }
