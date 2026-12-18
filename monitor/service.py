@@ -17,6 +17,19 @@ FAIL_KEY = "twokdb_failures"
 # like timeouts, not blocks; stop after this many failures in a row.
 MAX_FAILS_IN_A_ROW = 3
 
+# Chromium errors that mean this computer is offline or can't resolve names.
+OFFLINE_ERRORS = (
+    "ERR_INTERNET_DISCONNECTED", "ERR_NAME_NOT_RESOLVED", "ERR_NETWORK_CHANGED",
+    "ERR_ADDRESS_UNREACHABLE", "ERR_NETWORK_ACCESS_DENIED", "ERR_PROXY_CONNECTION_FAILED",
+    "ERR_NAME_RESOLUTION_FAILED",
+)
+
+
+def _is_offline(e: Exception) -> bool:
+    text = str(e)
+    return isinstance(e, (ConnectionError, OSError)) and not isinstance(e, TimeoutError) \
+        or any(code in text for code in OFFLINE_ERRORS)
+
 
 def collect(conn: sqlite3.Connection, s: Settings, fetch=None) -> int:
     if not s.twokdb_enabled:
@@ -34,6 +47,10 @@ def collect(conn: sqlite3.Connection, s: Settings, fetch=None) -> int:
                          "until you press Resume on the dashboard.", s)
         return 0
     except Exception as e:  # network, layout change, missing browser, timeouts
+        if _is_offline(e):
+            # Your own connection dropped; not 2KDB's doing, so don't count it.
+            log.warning("2KDB check skipped, no connection: %s", str(e)[:200])
+            return 0
         fails = (db.get_state(conn, FAIL_KEY) or {}).get("count", 0) + 1
         db.set_state(conn, FAIL_KEY, {"count": fails, "last": str(e)[:200]})
         log.warning("2KDB collection failed (%d in a row): %s", fails, e)

@@ -181,7 +181,9 @@ async function selectCard(id) {
   const info = $('#fair-info'); info.replaceChildren();
   for (const [bucket, fv] of Object.entries(h.fair)) {
     if (!fv) continue;
-    const basis = fv.basis === 'average' ? `2KDB average${fv.samples ? `, ${fv.samples} sales` : ''}` : `${fv.samples} sales`;
+    const basis = fv.basis === 'average'
+      ? `2KDB average of all badge levels${fv.samples ? `, ${fv.samples} sales` : ''}${fv.discounted ? `, cut ${Math.round(fv.discount * 100)}%` : ''}`
+      : `${fv.samples} sales`;
     info.appendChild(el('div', `Fair value (${bucketText(bucket) || (bucket === 'plain' ? 'no badges' : 'all badge loadouts')}): ${fmt(fv.price)} MTP · ${basis} · ${(CONFIDENCE[fv.confidence] || [fv.confidence])[0]}`, 'muted'));
   }
   $('#obs-form').hidden = false; $('#trade-form').hidden = false;
@@ -199,7 +201,7 @@ const SIGNAL_STYLE = {
 const CONFIDENCE = {
   high: ['High confidence', 'conf-high'],
   low: ['Low confidence · badge mix', 'conf-low'],
-  average: ['2KDB average only', 'conf-avg'],
+  average: ['2KDB average · all badge levels', 'conf-avg'],
 };
 let signalFilter = 'all';
 

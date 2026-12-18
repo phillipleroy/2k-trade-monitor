@@ -37,11 +37,14 @@ class FairValue:
     confidence: str    # "high": enough sales in the exact badge bucket; "low": badge mix;
                        # "average": no sale history, only a source-reported average
     basis: str = "sales"  # "sales" or "average"
+    discounted: bool = False  # average lowered because it mixes badge levels
+    discount: float = 0.0
 
     def describe(self) -> str:
         if self.basis == "average":
             n = f", {self.samples} sales" if self.samples else ""
-            return f"2KDB average{n}"
+            cut = f", all badge levels, cut {self.discount:.0%}" if self.discounted else ", all badge levels"
+            return f"2KDB average{n}{cut}"
         return f"{self.samples} sales"
 
 
@@ -104,7 +107,14 @@ def fair_value(conn: sqlite3.Connection, card_id: str, bucket: str, now: float,
         return FairValue(int(statistics.median(allp)), len(allp), ALL_BUCKET, conf)
     avg = latest_average(conn, card_id, since)
     if avg:
-        return FairValue(avg["price"], avg["volume"] or 0, ALL_BUCKET, "average", basis="average")
+        price = avg["price"]
+        if bucket != ALL_BUCKET:
+            # 2KDB's average mixes every badge level, so it overstates what a
+            # specific listing (often one with few badges) will resell for.
+            price = int(price * (1 - s.avg_discount))
+        return FairValue(price, avg["volume"] or 0, ALL_BUCKET, "average", basis="average",
+                         discounted=bucket != ALL_BUCKET and s.avg_discount > 0,
+                         discount=s.avg_discount)
     if allp:  # a few sales but below min_samples: show it, signals will skip it
         return FairValue(int(statistics.median(allp)), len(allp), ALL_BUCKET, "low")
     return None

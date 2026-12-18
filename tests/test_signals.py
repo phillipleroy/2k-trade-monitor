@@ -100,7 +100,8 @@ def test_repeated_average_snapshots_do_not_count_as_sales():
     assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 1
     fv = signals.fair_value(conn, CARD.card_id, "plain", now, s)
     assert fv.basis == "average" and fv.confidence == "average"
-    assert fv.describe() == "2KDB average, 161 sales"
+    assert fv.describe() == "2KDB average, 161 sales, all badge levels, cut 15%"
+    assert fv.price == int(312_513 * 0.85)  # mixed-badge average is discounted for one listing
     # A changed average is stored, still not as a sale.
     db.insert_observations(conn, [Observation(CARD, AVG_SALE, 300_000, now + 60, badges=None,
                                               source="2kdb", volume=165)])
@@ -150,3 +151,17 @@ def test_old_version_signals_do_not_block_new_ones():
                  (now, CARD.card_id))
     sig = signals.Signal(signals.BUY, CARD.card_id, "plain", "new")
     assert len(signals.record(conn, [sig], s, now + 60)) == 1
+
+
+def test_offline_errors_do_not_count_toward_pause():
+    from monitor import service
+    conn = db.connect(":memory:")
+    s = Settings(db_path=":memory:", twokdb_enabled=True, ntfy_topic="")
+
+    def offline():
+        raise RuntimeError("Page.goto: net::ERR_INTERNET_DISCONNECTED at https://2kdb.net/")
+
+    for _ in range(5):
+        service.collect(conn, s, fetch=offline)
+    assert db.get_state(conn, service.BLOCK_KEY) is None
+    assert db.get_state(conn, service.FAIL_KEY) is None

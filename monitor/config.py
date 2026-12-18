@@ -31,6 +31,7 @@ class Settings:
     min_roi: float = 0.08
     min_samples: int = 3
     min_avg_volume: int = 20  # sales behind a 2KDB average before it may trigger signals
+    avg_discount: float = 0.15  # guess: cut applied to 2KDB's all-badge average for one listing
     fair_window_hours: float = 48
     ending_soon_minutes: float = 10
     take_profit_roi: float = 0.12
@@ -55,6 +56,7 @@ class Settings:
             min_roi=float(_get("MIN_ROI", str(d.min_roi))),
             min_samples=int(_get("MIN_SAMPLES", str(d.min_samples))),
             min_avg_volume=int(_get("MIN_AVG_VOLUME", str(d.min_avg_volume))),
+            avg_discount=float(_get("AVG_DISCOUNT", str(d.avg_discount))),
             fair_window_hours=float(_get("FAIR_WINDOW_HOURS", str(d.fair_window_hours))),
             ending_soon_minutes=float(_get("ENDING_SOON_MINUTES", str(d.ending_soon_minutes))),
             take_profit_roi=float(_get("TAKE_PROFIT_ROI", str(d.take_profit_roi))),
