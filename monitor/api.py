@@ -106,7 +106,14 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
             "last_cycle": state["last_cycle"],
             "last_result": state["last_result"],
             "observations": conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0],
+            "twokdb_blocked": db.get_state(conn, service.BLOCK_KEY),
         }
+
+    @app.post("/api/collector/resume")
+    def resume_collector():
+        """Clear a 2KDB block so the next cycle tries again."""
+        db.set_state(conn, service.BLOCK_KEY, None)
+        return {"ok": True}
 
     @app.post("/api/poll")
     def poll():

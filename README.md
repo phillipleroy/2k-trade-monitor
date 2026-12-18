@@ -51,7 +51,7 @@ list with `trade-monitor import-cards path/to/cards.json`.
 2K has no public price API. Two inputs are supported:
 
 1. **Prices you type in.** In the dashboard, pick a card and log a price you saw in game. Always available.
-2. **2KDB collector (off by default).** [2KDB](https://2kdb.net/auction-house/27/market) tracks PS5/Xbox/Switch 2 sales and live listings. Its pages load data from an internal `/api/` address that its robots.txt asks bots to avoid, so leave `TM_TWOKDB_ENABLED=false` until the 2KDB creators say it's OK. When enabled it opens their two public pages in a headless browser every 10 minutes, like a visitor would.
+2. **2KDB collector (off by default).** [2KDB](https://2kdb.net/auction-house/27/market) tracks PS5/Xbox/Switch 2 sales and live listings. Its pages load data from an internal `/api/` address that its robots.txt asks bots to avoid, so leave `TM_TWOKDB_ENABLED=false` until the 2KDB creators say it's OK. When enabled it opens their two public pages in a headless browser on the poll interval, like a visitor would. If 2KDB answers with 403/429/503 or a bot-check page, the collector pauses itself, the dashboard shows **2KDB blocked**, you get an alert, and nothing is retried until you press **Resume 2KDB**.
 
 ## Setup
 

@@ -11,12 +11,24 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 
-def collect(conn: sqlite3.Connection, s: Settings) -> int:
+BLOCK_KEY = "twokdb_blocked"
+
+
+def collect(conn: sqlite3.Connection, s: Settings, fetch=None) -> int:
     if not s.twokdb_enabled:
         return 0
+    if db.get_state(conn, BLOCK_KEY):
+        return 0  # paused after a block; only you can resume it from the dashboard
     from .sources import twokdb
     try:
-        obs = twokdb.fetch()
+        obs = (fetch or twokdb.fetch)()
+    except twokdb.Blocked as e:
+        db.set_state(conn, BLOCK_KEY, {"reason": str(e), "at": time.time()})
+        log.error("2KDB blocked the collector (%s). Paused until you resume it.", e)
+        alerts.send_text("2KDB blocked the monitor",
+                         f"2KDB refused the price check ({e}). The collector is paused "
+                         "until you press Resume on the dashboard.", s)
+        return 0
     except Exception as e:  # network, layout change, missing browser
         log.warning("2KDB collection failed: %s", e)
         return 0

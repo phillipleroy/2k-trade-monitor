@@ -53,3 +53,18 @@ def send(signals: list[Signal], s: Settings, client: httpx.Client | None = None)
         if own:
             client.close()
     return sent
+
+
+def send_text(title: str, body: str, s: Settings) -> bool:
+    """One-off status alert (e.g. the collector was blocked)."""
+    if not s.ntfy_topic:
+        log.warning("%s: %s", title, body)
+        return False
+    try:
+        httpx.post(f"{s.ntfy_server.rstrip('/')}/{s.ntfy_topic}", content=body.encode(),
+                   headers={"Title": title.encode("ascii", "ignore").decode(),
+                            "Priority": "high", "Tags": "warning"}, timeout=10).raise_for_status()
+        return True
+    except httpx.HTTPError as e:
+        log.warning("ntfy alert failed: %s", e)
+        return False

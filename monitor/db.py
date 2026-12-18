@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS signals (
     basis    TEXT,
     ends_at  REAL
 );
+CREATE TABLE IF NOT EXISTS app_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS signals_key ON signals(kind, card_id, bucket, ts);
 """
 
@@ -242,3 +246,19 @@ def row_to_obs(row: sqlite3.Row, card: Card | None = None) -> Observation:
 def get_card(conn: sqlite3.Connection, card_id: str) -> Card | None:
     r = conn.execute("SELECT * FROM cards WHERE card_id = ?", (card_id,)).fetchone()
     return Card(r["card_id"], r["name"], r["ovr"], r["theme"]) if r else None
+
+
+def get_state(conn: sqlite3.Connection, key: str) -> dict | None:
+    import json
+    row = conn.execute("SELECT value FROM app_state WHERE key = ?", (key,)).fetchone()
+    return json.loads(row["value"]) if row else None
+
+
+def set_state(conn: sqlite3.Connection, key: str, value: dict | None) -> None:
+    import json
+    if value is None:
+        conn.execute("DELETE FROM app_state WHERE key = ?", (key,))
+    else:
+        conn.execute("INSERT INTO app_state (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, json.dumps(value)))
+    conn.commit()

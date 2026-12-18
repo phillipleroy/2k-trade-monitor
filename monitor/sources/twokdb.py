@@ -55,6 +55,28 @@ EXTRACT_JS = r"""
 """
 
 
+class Blocked(Exception):
+    """2KDB refused us (403/429 or a bot challenge). The collector must stop."""
+
+
+# Text that bot-protection pages (Cloudflare and similar) show instead of the site.
+CHALLENGE_MARKERS = (
+    "just a moment", "checking your browser", "attention required", "verify you are human",
+    "cf-chl", "challenge-platform", "access denied", "too many requests",
+)
+
+
+def check_response(status: int | None, title: str, html: str) -> None:
+    """Raise Blocked if a page load looks like a refusal or a bot challenge."""
+    if status in (401, 403, 429, 503):
+        raise Blocked(f"HTTP {status}")
+    low_title = (title or "").lower()
+    head = (html or "")[:20000].lower()
+    for marker in CHALLENGE_MARKERS:
+        if marker in low_title or (marker.startswith(("cf-", "challenge")) and marker in head):
+            raise Blocked(f"bot check page ({title or marker})")
+
+
 def fetch(timeout_ms: int = 30000) -> list[Observation]:
     from playwright.sync_api import sync_playwright  # optional dependency
 
@@ -64,7 +86,8 @@ def fetch(timeout_ms: int = 30000) -> list[Observation]:
         try:
             page = browser.new_page(user_agent=USER_AGENT)
             for url, mode in ((MARKET_URL, "market"), (LISTINGS_URL, "listings")):
-                page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+                resp = page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+                check_response(resp.status if resp else None, page.title(), page.content())
                 page.wait_for_selector('main a[href^="/player/"]', timeout=timeout_ms)
                 rows = page.evaluate(EXTRACT_JS)
                 now = time.time()

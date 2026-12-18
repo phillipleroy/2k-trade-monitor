@@ -40,7 +40,11 @@ function trendSpan(t) {
 let lastCycleSeen = null;
 async function loadStatus() {
   const s = await api('/api/status');
-  $('#collector').textContent = s.twokdb_enabled ? `2KDB every ${s.poll_minutes}m` : 'manual only';
+  const blocked = s.twokdb_enabled && s.twokdb_blocked;
+  $('#collector').textContent = blocked ? '2KDB blocked' : (s.twokdb_enabled ? `2KDB every ${s.poll_minutes}m` : 'manual only');
+  $('#collector').className = blocked ? 'down' : '';
+  $('#resume').hidden = !blocked;
+  if (blocked) $('#resume').title = `Paused since ${new Date(s.twokdb_blocked.at * 1000).toLocaleString()}: ${s.twokdb_blocked.reason}`;
   $('#collector').title = s.last_cycle ? `Last check ${new Date(s.last_cycle * 1000).toLocaleTimeString()}` : '';
   return s;
 }
@@ -318,6 +322,7 @@ $('#trade-form').onsubmit = async (e) => {
   e.preventDefault(); await api('/api/trades', { method: 'POST', body: JSON.stringify({ card_id: selected, ...formData(e.target) }) });
   e.target.reset(); refresh();
 };
+$('#resume').onclick = async () => { await api('/api/collector/resume', { method: 'POST' }); await loadStatus(); };
 $('#poll').onclick = async () => { $('#poll').disabled = true; try { await api('/api/poll', { method: 'POST' }); await refresh(); } finally { $('#poll').disabled = false; } };
 $('#notify').onclick = async () => { if ('Notification' in window) { const p = await Notification.requestPermission(); $('#notify').textContent = p === 'granted' ? 'Notifications on' : 'Notifications blocked'; } };
 if ('Notification' in window && Notification.permission === 'granted') $('#notify').textContent = 'Notifications on';
