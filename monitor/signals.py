@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .config import Settings
-from .models import ALL_BUCKET, BID, BUY_NOW, MIN_BUYOUT, PAID_KINDS, TREND
+from .models import ALL_BUCKET, AVG_SALE, BID, BUY_NOW, MIN_BUYOUT, SALE, TREND
 
 BUY = "BUY"
 TAKE_PROFIT = "SELL_TAKE_PROFIT"
@@ -27,9 +27,17 @@ OUTBID_MARKUP = 1.05
 @dataclass
 class FairValue:
     price: int
-    samples: int
+    samples: int       # real sales behind the estimate (for "average", the source's sale count)
     bucket: str        # bucket the estimate came from (may be "all" as fallback)
-    confidence: str    # "high" when from the exact badge bucket, else "low"
+    confidence: str    # "high": enough sales in the exact badge bucket; "low": badge mix;
+                       # "average": no sale history, only a source-reported average
+    basis: str = "sales"  # "sales" or "average"
+
+    def describe(self) -> str:
+        if self.basis == "average":
+            n = f", {self.samples} sales" if self.samples else ""
+            return f"2KDB average{n}"
+        return f"{self.samples} sales"
 
 
 @dataclass
@@ -41,6 +49,11 @@ class Signal:
     price: int | None = None
     fair: int | None = None
     profit: int | None = None
+    detail: str | None = None      # short "what to do" line for the dashboard
+    confidence: str | None = None  # FairValue.confidence
+    basis: str | None = None       # FairValue.describe(), e.g. "12 sales"
+    ends_at: float | None = None   # for auctions
+    name: str | None = None        # card label for alert titles
 
 
 @dataclass
@@ -52,44 +65,74 @@ class Position:
     trade_id: int
 
 
-def _paid_prices(conn, card_id: str, bucket: str | None, since: float) -> list[int]:
-    q = f"""SELECT price FROM observations
-            WHERE card_id = ? AND ts >= ? AND kind IN ({",".join("?" * len(PAID_KINDS))})"""
-    args: list = [card_id, since, *PAID_KINDS]
+def _sale_prices(conn, card_id: str, bucket: str | None, since: float) -> list[int]:
+    """Prices of individual completed sales (scraped or logged by hand)."""
+    q = "SELECT price FROM observations WHERE card_id = ? AND ts >= ? AND kind = ?"
+    args: list = [card_id, since, SALE]
     if bucket is not None:
         q += " AND bucket = ?"
         args.append(bucket)
     return [r[0] for r in conn.execute(q, args)]
 
 
+def latest_average(conn, card_id: str, since: float):
+    """Most recent source-reported average sale price for a card, if any."""
+    return conn.execute(
+        "SELECT price, volume FROM observations WHERE card_id = ? AND kind = ? AND ts >= ? "
+        "ORDER BY ts DESC LIMIT 1", (card_id, AVG_SALE, since)).fetchone()
+
+
 def fair_value(conn: sqlite3.Connection, card_id: str, bucket: str, now: float,
                s: Settings) -> FairValue | None:
+    """Median of real sales; falls back to the latest source average.
+
+    Repeated snapshots of the same average never count as extra sales.
+    """
     since = now - s.fair_window_hours * 3600
     if bucket != ALL_BUCKET:
-        exact = _paid_prices(conn, card_id, bucket, since)
+        exact = _sale_prices(conn, card_id, bucket, since)
         if len(exact) >= s.min_samples:
             return FairValue(int(statistics.median(exact)), len(exact), bucket, "high")
-    # Fall back to every sale/average for the card, regardless of badges.
-    allp = _paid_prices(conn, card_id, None, since)
-    if not allp:
-        return None
-    conf = "high" if bucket == ALL_BUCKET and len(allp) >= s.min_samples else "low"
-    return FairValue(int(statistics.median(allp)), len(allp), ALL_BUCKET, conf)
+    allp = _sale_prices(conn, card_id, None, since)
+    if len(allp) >= s.min_samples:
+        conf = "high" if bucket == ALL_BUCKET else "low"
+        return FairValue(int(statistics.median(allp)), len(allp), ALL_BUCKET, conf)
+    avg = latest_average(conn, card_id, since)
+    if avg:
+        return FairValue(avg["price"], avg["volume"] or 0, ALL_BUCKET, "average", basis="average")
+    if allp:  # a few sales but below min_samples: show it, signals will skip it
+        return FairValue(int(statistics.median(allp)), len(allp), ALL_BUCKET, "low")
+    return None
+
+
+def usable_for_signals(fv: FairValue | None, s: Settings) -> bool:
+    if fv is None:
+        return False
+    if fv.basis == "average":
+        # An average only counts if the source says many sales sit behind it.
+        return fv.samples >= s.min_avg_volume
+    return fv.samples >= s.min_samples
 
 
 def trend_pct(conn: sqlite3.Connection, card_id: str, bucket: str, now: float) -> float | None:
-    """Change of the last 6h median vs the 6-48h median, as a fraction."""
-    short = _paid_prices(conn, card_id, None if bucket == ALL_BUCKET else bucket, now - 6 * 3600)
-    long_ = [p for p in _paid_prices(conn, card_id, None if bucket == ALL_BUCKET else bucket,
-                                     now - 48 * 3600)]
-    if len(short) < 2 or len(long_) < 4:
-        row = conn.execute(
-            "SELECT price, prev_price FROM observations WHERE card_id = ? AND kind = ? "
-            "ORDER BY ts DESC LIMIT 1", (card_id, TREND)).fetchone()
-        if row and row["prev_price"]:
-            return row["price"] / row["prev_price"] - 1
-        return None
-    return statistics.median(short) / statistics.median(long_) - 1
+    """Change of the last 6h median sale vs the 6-48h median, as a fraction.
+
+    Uses individual sales only; falls back to the source's latest trend figure.
+    """
+    b = None if bucket == ALL_BUCKET else bucket
+    short = _sale_prices(conn, card_id, b, now - 6 * 3600)
+    older = [r[0] for r in conn.execute(
+        "SELECT price FROM observations WHERE card_id = ? AND kind = ? AND ts >= ? AND ts < ?"
+        + (" AND bucket = ?" if b else ""),
+        [card_id, SALE, now - 48 * 3600, now - 6 * 3600] + ([b] if b else []))]
+    if len(short) >= 2 and len(older) >= 2:
+        return statistics.median(short) / statistics.median(older) - 1
+    row = conn.execute(
+        "SELECT price, prev_price FROM observations WHERE card_id = ? AND kind = ? "
+        "ORDER BY ts DESC LIMIT 1", (card_id, TREND)).fetchone()
+    if row and row["prev_price"]:
+        return row["price"] / row["prev_price"] - 1
+    return None
 
 
 def open_positions(conn: sqlite3.Connection) -> list[Position]:
@@ -147,19 +190,24 @@ def buy_signals(conn: sqlite3.Connection, s: Settings, now: float) -> list[Signa
                 continue
             cost = int(r["price"] * OUTBID_MARKUP)
             how = f"auction ending soon, current bid {r['price']:,}"
+            detail = f"Auction ending soon · current bid {r['price']:,} · bid up to ~{cost:,}"
         else:
             cost = r["price"]
             how = f"Buy Now at {cost:,}" if r["kind"] == BUY_NOW else f"lowest buyout ~{cost:,}"
+            detail = f"Buy Now {cost:,}" if r["kind"] == BUY_NOW else f"Lowest buyout ~{cost:,}"
         fv = fair_value(conn, r["card_id"], r["bucket"], now, s)
-        if not fv or fv.samples < s.min_samples:
+        if not usable_for_signals(fv, s):
             continue
         profit = int(fv.price * (1 - s.ah_tax) - cost)
         if profit >= s.min_profit and profit >= cost * s.min_roi:
-            conf = "" if fv.confidence == "high" else " (low confidence: badge mix)"
+            conf = {"high": "", "low": " (low confidence: badge mix)",
+                    "average": " (based on 2KDB's average, not individual sales)"}[fv.confidence]
             out.append(Signal(
                 BUY, r["card_id"], r["bucket"], price=cost, fair=fv.price, profit=profit,
+                detail=detail, confidence=fv.confidence, basis=fv.describe(),
+                ends_at=r["ends_at"] if r["kind"] == BID else None,
                 message=(f"BUY {_name(conn, r['card_id'])}{_bucket_label(r['bucket'])}: {how}. "
-                         f"Fair value ~{fv.price:,} ({fv.samples} sales). "
+                         f"Fair value ~{fv.price:,} ({fv.describe()}). "
                          f"Est. profit after tax ~{profit:,} MTP{conf}.")))
     return out
 
@@ -168,18 +216,22 @@ def sell_signals(conn: sqlite3.Connection, s: Settings, now: float) -> list[Sign
     out = []
     for p in open_positions(conn):
         fv = fair_value(conn, p.card_id, p.bucket, now, s)
-        if not fv:
+        if not usable_for_signals(fv, s):
             continue
         net = fv.price * (1 - s.ah_tax)
         label = f"{_name(conn, p.card_id)}{_bucket_label(p.bucket)}"
         if net >= p.cost * (1 + s.take_profit_roi):
             out.append(Signal(TAKE_PROFIT, p.card_id, p.bucket, price=fv.price, fair=fv.price,
-                              profit=int(net - p.cost),
+                              profit=int(net - p.cost), confidence=fv.confidence,
+                              basis=fv.describe(),
+                              detail=f"List at ~{fv.price:,} · you paid {p.cost:,}",
                               message=(f"SELL {label}: worth ~{fv.price:,}, you paid {p.cost:,}. "
                                        f"Listing now nets ~{int(net - p.cost):,} MTP after tax.")))
         elif fv.price <= p.cost * (1 - s.stop_loss_pct):
             out.append(Signal(STOP_LOSS, p.card_id, p.bucket, price=fv.price, fair=fv.price,
-                              profit=int(net - p.cost),
+                              profit=int(net - p.cost), confidence=fv.confidence,
+                              basis=fv.describe(),
+                              detail=f"Now ~{fv.price:,} · you paid {p.cost:,}",
                               message=(f"CUT LOSS? {label} fell to ~{fv.price:,} vs your "
                                        f"{p.cost:,} buy. Consider selling before it drops further.")))
     return out
@@ -193,6 +245,7 @@ def drop_warnings(conn: sqlite3.Connection, s: Settings, now: float) -> list[Sig
         return []
     day = (local + timedelta(days=1)).strftime("%A")
     return [Signal(DROP_WARNING, p.card_id, p.bucket, price=p.cost,
+                   detail=f"Packs drop {day} · you hold at {p.cost:,}",
                    message=(f"New packs drop {day}. {_name(conn, p.card_id)} you hold at "
                             f"{p.cost:,} may dip; consider selling today if it's in profit."))
             for p in open_positions(conn)]
@@ -208,14 +261,18 @@ def watch_signals(conn: sqlite3.Connection, s: Settings, now: float,
         pct = r["price"] / r["prev_price"] - 1
         if pct >= threshold:
             out.append(Signal(WATCH_UP, r["card_id"], ALL_BUCKET, price=r["price"],
+                              detail=f"{r['prev_price']:,} → {r['price']:,} (+{pct:.0%})",
                               message=(f"TRENDING UP {_name(conn, r['card_id'])}: "
                                        f"{r['prev_price']:,} -> {r['price']:,} (+{pct:.0%}).")))
     return out
 
 
 def evaluate(conn: sqlite3.Connection, s: Settings, now: float) -> list[Signal]:
-    return (buy_signals(conn, s, now) + sell_signals(conn, s, now)
-            + drop_warnings(conn, s, now) + watch_signals(conn, s, now))
+    out = (buy_signals(conn, s, now) + sell_signals(conn, s, now)
+           + drop_warnings(conn, s, now) + watch_signals(conn, s, now))
+    for sig in out:
+        sig.name = _name(conn, sig.card_id)
+    return out
 
 
 def record(conn: sqlite3.Connection, signals: list[Signal], s: Settings, now: float) -> list[Signal]:
@@ -229,9 +286,10 @@ def record(conn: sqlite3.Connection, signals: list[Signal], s: Settings, now: fl
         if dup:
             continue
         conn.execute(
-            "INSERT INTO signals (ts, card_id, bucket, kind, price, fair, profit, message) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (now, sig.card_id, sig.bucket, sig.kind, sig.price, sig.fair, sig.profit, sig.message))
+            "INSERT INTO signals (ts, card_id, bucket, kind, price, fair, profit, message,"
+            " detail, confidence, basis, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (now, sig.card_id, sig.bucket, sig.kind, sig.price, sig.fair, sig.profit, sig.message,
+             sig.detail, sig.confidence, sig.basis, sig.ends_at))
         new.append(sig)
     conn.commit()
     return new

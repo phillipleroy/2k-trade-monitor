@@ -12,8 +12,9 @@ BUY_NOW = "buy_now"        # Buy Now price on a live auction
 TREND = "trend"            # source-reported price change (price = new price)
 
 KINDS = {SALE, AVG_SALE, MIN_BUYOUT, BID, BUY_NOW, TREND}
-# Kinds that represent what buyers actually paid; used for fair value.
-PAID_KINDS = (SALE, AVG_SALE)
+# Kinds that are snapshots of a source's current figure; repeated identical
+# snapshots are stored once.
+SNAPSHOT_KINDS = (AVG_SALE, MIN_BUYOUT, TREND)
 
 # Bucket used for prices that mix every badge loadout.
 ALL_BUCKET = "all"

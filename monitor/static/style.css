@@ -21,10 +21,6 @@ button { cursor:pointer; background:#21262d; } button:hover { border-color:var(-
 .check { display:block; margin:6px 0; color:var(--muted); }
 #chart { height:320px; }
 #signals { list-style:none; margin:0; padding:0; max-height:70vh; overflow:auto; }
-#signals li { padding:8px; border-left:3px solid var(--line); margin-bottom:8px; background:#0d1117; border-radius:4px; }
-#signals li.BUY { border-color:var(--up); } #signals li.SELL_TAKE_PROFIT { border-color:var(--accent); }
-#signals li.SELL_STOP_LOSS { border-color:var(--down); } #signals li.DROP_WARNING { border-color:var(--warn); }
-#signals time { display:block; font-size:11px; color:var(--muted); }
 .star { color:var(--warn); }
 .sub { display:block; font-size:11px; white-space:normal; }
 .cardcell { display:flex; gap:8px; align-items:center; }
@@ -48,3 +44,35 @@ button { cursor:pointer; background:#21262d; } button:hover { border-color:var(-
 #results li { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; cursor:pointer; }
 #results li:hover, #results li.active { background:#1f2937; }
 #results li.none { cursor:default; }
+
+/* Signals */
+.panel-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+.panel-head h2 { margin:0; }
+.seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+.seg button { border:0; border-radius:0; margin:0; padding:4px 10px; font-size:12px; background:transparent; color:var(--muted); }
+.seg button.on { background:#21262d; color:var(--text); }
+.sig { --c: var(--muted); background:#0d1117; border:1px solid var(--line); border-left:4px solid var(--c); border-radius:6px; padding:10px; margin-bottom:10px; cursor:pointer; }
+.sig:hover { border-color:var(--c); }
+.sig.buy { --c: var(--up); } .sig.sell { --c: var(--accent); } .sig.loss { --c: var(--down); }
+.sig.warn { --c: var(--warn); } .sig.watch { --c: #a371f7; }
+.sig-head { display:flex; align-items:center; gap:8px; }
+.pill { font-size:11px; font-weight:800; letter-spacing:.05em; padding:3px 7px; border-radius:4px; color:#0d1117; background:var(--c, var(--muted)); white-space:nowrap; }
+.pill.buy { background:var(--up); } .pill.sell { background:var(--accent); } .pill.loss { background:var(--down); color:#fff; }
+.pill.warn { background:var(--warn); } .pill.watch { background:#a371f7; }
+.who { flex:1; min-width:0; }
+.name-row { display:flex; align-items:center; gap:4px; }
+.player { font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.copy { padding:0 6px; margin:0; font-size:12px; line-height:20px; background:transparent; color:var(--muted); }
+.sig-head time { font-size:11px; color:var(--muted); white-space:nowrap; align-self:flex-start; }
+.sig-stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(90px, 1fr)); gap:8px; margin:10px 0 6px; }
+.stat span { display:block; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.stat b { font-size:17px; font-variant-numeric:tabular-nums; }
+.sig-detail { font-size:13px; color:var(--text); }
+.urgent { color:var(--warn); font-weight:600; }
+.sig-foot { display:flex; gap:8px; align-items:center; margin-top:6px; font-size:12px; }
+.chip { font-size:11px; padding:2px 6px; border-radius:10px; border:1px solid currentColor; }
+.conf-high { color:var(--up); } .conf-low { color:var(--warn); } .conf-avg { color:#a371f7; }
+#signals .empty { padding:10px; }
+#cards td:nth-child(2) { white-space:normal; }
+#cards { table-layout:auto; }
+#cards-panel { overflow-x:hidden; }

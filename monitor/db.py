@@ -55,7 +55,11 @@ CREATE TABLE IF NOT EXISTS signals (
     fair     INTEGER,
     profit   INTEGER,
     message  TEXT NOT NULL,
-    alerted  INTEGER NOT NULL DEFAULT 0
+    alerted  INTEGER NOT NULL DEFAULT 0,
+    detail   TEXT,
+    confidence TEXT,
+    basis    TEXT,
+    ends_at  REAL
 );
 CREATE INDEX IF NOT EXISTS signals_key ON signals(kind, card_id, bucket, ts);
 """
@@ -113,6 +117,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for col, typ in (("collection", "TEXT"), ("auctionable", "INTEGER"), ("image_url", "TEXT")):
         if col not in cols:  # databases created by older versions
             conn.execute(f"ALTER TABLE cards ADD COLUMN {col} {typ}")
+    scols = {r["name"] for r in conn.execute("PRAGMA table_info(signals)")}
+    for col, typ in (("detail", "TEXT"), ("confidence", "TEXT"), ("basis", "TEXT"), ("ends_at", "REAL")):
+        if col not in scols:
+            conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {typ}")
     conn.commit()
 
 
@@ -170,11 +178,44 @@ def _round_ts(obs: Observation) -> float:
     return obs.ts
 
 
+# A scraped sale shows up again on every poll while it stays on the page, with a
+# relative time ("6 hours ago") that drifts. Treat the same card, price and badge
+# loadout within this window as the same sale. (Two genuinely separate sales at
+# the exact same price and badges within the window are counted once; rare for
+# the high-value cards 2KDB lists, and only makes estimates more conservative.)
+SALE_DEDUPE_SECONDS = 90 * 60
+
+
+def _is_repeat(conn: sqlite3.Connection, o: Observation) -> bool:
+    from .models import SALE, SNAPSHOT_KINDS
+    if o.kind == SALE and o.source != "manual":
+        return conn.execute(
+            """SELECT 1 FROM observations WHERE card_id = ? AND kind = ? AND price = ?
+               AND source = ? AND lgd IS ? AND hof IS ? AND gld IS ?
+               AND ABS(ts - ?) <= ? LIMIT 1""",
+            (o.card.card_id, SALE, o.price, o.source,
+             *((o.badges.lgd, o.badges.hof, o.badges.gld) if o.badges else (None, None, None)),
+             o.ts, SALE_DEDUPE_SECONDS),
+        ).fetchone() is not None
+    if o.kind in SNAPSHOT_KINDS:
+        # Store a snapshot only when the figure changed since the last one.
+        last = conn.execute(
+            """SELECT price, prev_price, volume FROM observations
+               WHERE card_id = ? AND kind = ? AND bucket = ? AND source = ?
+               ORDER BY ts DESC, id DESC LIMIT 1""",
+            (o.card.card_id, o.kind, o.bucket, o.source)).fetchone()
+        return last is not None and (last["price"], last["prev_price"], last["volume"]) == (
+            o.price, o.prev_price, o.volume)
+    return False
+
+
 def insert_observations(conn: sqlite3.Connection, observations: list[Observation]) -> int:
     now = time.time()
     added = 0
     for o in observations:
         upsert_card(conn, o.card)
+        if _is_repeat(conn, o):
+            continue
         b = o.badges
         cur = conn.execute(
             """INSERT OR IGNORE INTO observations

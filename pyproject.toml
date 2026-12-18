@@ -24,4 +24,4 @@ build-backend = "setuptools.build_meta"
 include = ["monitor*"]
 
 [tool.setuptools.package-data]
-monitor = ["static/*", "data/*"]
+monitor = ["static/*", "static/vendor/*", "data/*"]

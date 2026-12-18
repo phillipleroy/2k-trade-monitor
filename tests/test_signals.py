@@ -17,8 +17,9 @@ def settings(**kw):
 
 
 def seed_sales(conn, now, prices, badges=Badges()):
+    # Logged by hand, so identical prices count as separate sales.
     db.insert_observations(conn, [
-        Observation(CARD, SALE, p, now - 3600 * (i + 1), badges=badges, source="test")
+        Observation(CARD, SALE, p, now - 3600 * (i + 1), badges=badges, source="manual")
         for i, p in enumerate(prices)])
 
 
@@ -86,3 +87,44 @@ def test_record_dedupes_within_cooldown():
     assert len(signals.record(conn, [sig], s, now)) == 1
     assert signals.record(conn, [sig], s, now + 60) == []
     assert len(signals.record(conn, [sig], s, now + 7 * 3600)) == 1
+
+
+def test_repeated_average_snapshots_do_not_count_as_sales():
+    """Polling the same 2KDB average again must not create 'sales'."""
+    from monitor.models import AVG_SALE
+    conn = db.connect(":memory:"); s = settings(min_avg_volume=20); now = time.time()
+    for i in range(5):
+        db.insert_observations(conn, [Observation(CARD, AVG_SALE, 312_513, now - 60 * i,
+                                                  badges=None, source="2kdb", volume=161)])
+    assert conn.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 1
+    fv = signals.fair_value(conn, CARD.card_id, "plain", now, s)
+    assert fv.basis == "average" and fv.confidence == "average"
+    assert fv.describe() == "2KDB average, 161 sales"
+    # A changed average is stored, still not as a sale.
+    db.insert_observations(conn, [Observation(CARD, AVG_SALE, 300_000, now + 60, badges=None,
+                                              source="2kdb", volume=165)])
+    assert signals._sale_prices(conn, CARD.card_id, None, 0) == []
+
+
+def test_average_without_volume_does_not_trigger_buy():
+    from monitor.models import AVG_SALE
+    conn = db.connect(":memory:"); s = settings(min_avg_volume=20); now = time.time()
+    db.insert_observations(conn, [
+        Observation(CARD, AVG_SALE, 300_000, now, badges=None, source="2kdb"),  # no volume
+        Observation(CARD, BUY_NOW, 150_000, now, source="2kdb"),
+    ])
+    assert signals.buy_signals(conn, s, now) == []
+    db.insert_observations(conn, [
+        Observation(CARD, AVG_SALE, 300_000, now + 1, badges=None, source="2kdb", volume=50)])
+    [sig] = signals.buy_signals(conn, s, now)
+    assert sig.confidence == "average" and "2KDB average" in sig.basis
+
+
+def test_same_scraped_sale_seen_on_two_polls_is_stored_once():
+    conn = db.connect(":memory:"); now = time.time()
+    b = Badges(lgd=4, hof=27)
+    first = Observation(CARD, SALE, 1_347_750, now - 6 * 3600, badges=b, source="2kdb")
+    later = Observation(CARD, SALE, 1_347_750, now - 6 * 3600 + 1800, badges=b, source="2kdb")
+    other = Observation(CARD, SALE, 1_347_750, now - 6 * 3600, badges=Badges(lgd=1), source="2kdb")
+    db.insert_observations(conn, [first]); db.insert_observations(conn, [later, other])
+    assert len(signals._sale_prices(conn, CARD.card_id, None, 0)) == 2

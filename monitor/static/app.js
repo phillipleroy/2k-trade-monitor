@@ -37,9 +37,12 @@ function trendSpan(t) {
 }
 
 // Status ---------------------------------------------------------------
+let lastCycleSeen = null;
 async function loadStatus() {
   const s = await api('/api/status');
   $('#collector').textContent = s.twokdb_enabled ? `2KDB every ${s.poll_minutes}m` : 'manual only';
+  $('#collector').title = s.last_cycle ? `Last check ${new Date(s.last_cycle * 1000).toLocaleTimeString()}` : '';
+  return s;
 }
 async function loadPortfolio() {
   const p = await api('/api/portfolio');
@@ -167,28 +170,135 @@ async function selectCard(id) {
   chart.timeScale().fitContent();
   const info = $('#fair-info'); info.replaceChildren();
   for (const [bucket, fv] of Object.entries(h.fair)) {
-    if (fv) info.appendChild(el('div', `Fair value [${bucket}]: ${fmt(fv.price)} MTP from ${fv.samples} prices (${fv.confidence} confidence)`, 'muted'));
+    if (!fv) continue;
+    const basis = fv.basis === 'average' ? `2KDB average${fv.samples ? `, ${fv.samples} sales` : ''}` : `${fv.samples} sales`;
+    info.appendChild(el('div', `Fair value [${bucket}]: ${fmt(fv.price)} MTP · ${basis} · ${(CONFIDENCE[fv.confidence] || [fv.confidence])[0]}`, 'muted'));
   }
   $('#obs-form').hidden = false; $('#trade-form').hidden = false;
   loadCards();
 }
 
 // Signals + browser notifications --------------------------------------
+const SIGNAL_STYLE = {
+  BUY: { label: 'BUY', cls: 'buy' },
+  SELL_TAKE_PROFIT: { label: 'SELL', cls: 'sell' },
+  SELL_STOP_LOSS: { label: 'CUT LOSS', cls: 'loss' },
+  DROP_WARNING: { label: 'PACK DROP', cls: 'warn' },
+  WATCH_TRENDING_UP: { label: 'TRENDING ↑', cls: 'watch' },
+};
+const CONFIDENCE = {
+  high: ['High confidence', 'conf-high'],
+  low: ['Low confidence · badge mix', 'conf-low'],
+  average: ['2KDB average only', 'conf-avg'],
+};
+let signalFilter = 'all';
+
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+}
+function stat(label, value, cls) {
+  const d = el('div', undefined, 'stat');
+  d.appendChild(el('span', label));
+  d.appendChild(el('b', value, cls));
+  return d;
+}
+function copyButton(text) {
+  const b = el('button', '⧉', 'copy'); b.title = `Copy "${text}"`;
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    try { await navigator.clipboard.writeText(text); b.textContent = '✓'; } catch { b.textContent = '✕'; }
+    setTimeout(() => { b.textContent = '⧉'; }, 1200);
+  };
+  return b;
+}
+// "2L-20H" -> "2 LGD · 20+ HOF badges"; nothing for cards without a badge split.
+function bucketText(b) {
+  const m = /^(\d+)L-(\d+)H$/.exec(b || '');
+  if (!m) return null;
+  const parts = [];
+  if (+m[1]) parts.push(`${m[1]} LGD`);
+  parts.push(+m[2] ? `${m[2]}+ HOF` : 'under 10 HOF');
+  return parts.join(' · ');
+}
+function signalCard(s) {
+  const st = SIGNAL_STYLE[s.kind] || { label: s.kind, cls: 'watch' };
+  const li = el('li', undefined, `sig ${st.cls}`);
+  li.title = s.message;
+
+  const head = el('div', undefined, 'sig-head');
+  head.appendChild(el('span', st.label, `pill ${st.cls}`));
+  head.appendChild(cardThumb(s));
+  const who = el('div', undefined, 'who');
+  const nameRow = el('div', undefined, 'name-row');
+  nameRow.appendChild(el('strong', s.name || s.card_id, 'player'));
+  nameRow.appendChild(copyButton(s.name || ''));
+  who.appendChild(nameRow);
+  const meta = [s.ovr ? `${s.ovr} OVR` : null, s.theme, bucketText(s.bucket)]
+    .filter(Boolean).join(' · ');
+  who.appendChild(el('small', meta, 'muted'));
+  head.appendChild(who);
+  head.appendChild(el('time', ago(s.ts)));
+  li.appendChild(head);
+
+  if (s.price !== null || s.fair !== null || s.profit !== null) {
+    const stats = el('div', undefined, 'sig-stats');
+    if (s.kind === 'BUY') {
+      stats.appendChild(stat('Pay up to', fmt(s.price)));
+      stats.appendChild(stat('Fair value', fmt(s.fair)));
+    } else if (s.kind.startsWith('SELL')) {
+      stats.appendChild(stat('Worth now', fmt(s.fair)));
+    } else {
+      stats.appendChild(stat('Price', fmt(s.price)));
+    }
+    if (s.profit !== null && s.profit !== undefined) {
+      const roi = s.price ? ` (${s.profit >= 0 ? '+' : ''}${Math.round((s.profit / (s.kind === 'BUY' ? s.price : (s.price - s.profit) || s.price)) * 100)}%)` : '';
+      stats.appendChild(stat('Profit after tax', `${s.profit >= 0 ? '+' : ''}${fmt(s.profit)}${s.kind === 'BUY' ? roi : ''}`, s.profit >= 0 ? 'up' : 'down'));
+    }
+    li.appendChild(stats);
+  }
+  const detail = el('div', s.detail || s.message, 'sig-detail');
+  if (s.ends_at) {
+    const left = s.ends_at - Date.now() / 1000;
+    detail.appendChild(el('span', left > 0 ? ` · ends in ~${Math.ceil(left / 60)} min` : ' · ended', left > 0 ? 'urgent' : 'muted'));
+  }
+  li.appendChild(detail);
+  if (s.confidence && CONFIDENCE[s.confidence]) {
+    const [text, cls] = CONFIDENCE[s.confidence];
+    const foot = el('div', undefined, 'sig-foot');
+    foot.appendChild(el('span', text, `chip ${cls}`));
+    if (s.basis) foot.appendChild(el('span', s.basis, 'muted'));
+    li.appendChild(foot);
+  }
+  li.onclick = () => selectCard(s.card_id);
+  return li;
+}
 async function loadSignals() {
   const sigs = await api('/api/signals?limit=100');
   const ul = $('#signals'); ul.replaceChildren();
-  for (const s of sigs) {
-    const li = el('li', undefined, s.kind);
-    li.appendChild(el('time', when(s.ts)));
-    li.appendChild(el('span', s.message));
-    li.onclick = () => selectCard(s.card_id);
-    ul.appendChild(li);
-  }
+  const shown = sigs.filter((s) => signalFilter === 'all'
+    || (signalFilter === 'buy' && s.kind === 'BUY')
+    || (signalFilter === 'sell' && (s.kind.startsWith('SELL') || s.kind === 'DROP_WARNING')));
+  if (!shown.length) ul.appendChild(el('li', 'No signals yet.', 'muted empty'));
+  for (const s of shown) ul.appendChild(signalCard(s));
   const fresh = sigs.filter((s) => s.id > lastSignalId).reverse();
   if (fresh.length && lastSignalId && 'Notification' in window && Notification.permission === 'granted') {
-    for (const s of fresh.slice(-5)) new Notification('2K27 Trade Monitor', { body: s.message });
+    for (const s of fresh.slice(-5)) {
+      const st = SIGNAL_STYLE[s.kind] || { label: s.kind };
+      new Notification(`${st.label}: ${s.name || ''}`, { body: s.detail ? `${s.detail}${s.profit ? ` · profit ~${fmt(s.profit)}` : ''}` : s.message });
+    }
   }
   if (sigs.length) { lastSignalId = Math.max(lastSignalId, sigs[0].id); localStorage.setItem('lastSignalId', lastSignalId); }
+}
+for (const b of document.querySelectorAll('#signal-filter button')) {
+  b.onclick = () => {
+    signalFilter = b.dataset.f;
+    document.querySelectorAll('#signal-filter button').forEach((x) => x.classList.toggle('on', x === b));
+    loadSignals();
+  };
 }
 
 // Forms ----------------------------------------------------------------
@@ -210,8 +320,23 @@ $('#notify').onclick = async () => { if ('Notification' in window) { const p = a
 if ('Notification' in window && Notification.permission === 'granted') $('#notify').textContent = 'Notifications on';
 
 async function refresh() {
-  try { await Promise.all([loadStatus(), loadCards(), loadSignals(), loadPortfolio()]); }
+  try {
+    const [st] = await Promise.all([loadStatus(), loadCards(), loadSignals(), loadPortfolio()]);
+    lastCycleSeen = st.last_cycle;
+  }
   catch (err) { console.error(err); }
 }
 refresh();
-setInterval(refresh, 30000);
+// The data only changes when the server finishes a poll cycle (or you log
+// something here). So instead of reloading everything on a timer, ask the
+// server every 20 seconds when it last checked, a tiny request, and reload
+// only when a new cycle has landed.
+async function watchForNewData() {
+  try {
+    const s = await loadStatus();
+    if (lastCycleSeen === null) lastCycleSeen = s.last_cycle;
+    else if (s.last_cycle !== lastCycleSeen) { lastCycleSeen = s.last_cycle; await refresh(); }
+  } catch (err) { console.error(err); }
+}
+setInterval(watchForNewData, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchForNewData(); });

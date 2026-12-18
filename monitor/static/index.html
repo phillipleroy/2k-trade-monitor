@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>2K27 Trade Monitor</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
   <header>
@@ -73,7 +73,12 @@
     </section>
 
     <section class="panel" id="signals-panel">
-      <h2>Signals</h2>
+      <div class="panel-head">
+        <h2>Signals</h2>
+        <div id="signal-filter" class="seg">
+          <button data-f="all" class="on">All</button><button data-f="buy">Buy</button><button data-f="sell">Sell</button>
+        </div>
+      </div>
       <ul id="signals"></ul>
     </section>
 

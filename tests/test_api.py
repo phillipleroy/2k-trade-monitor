@@ -74,3 +74,17 @@ def test_card_list_keeps_only_https_image_links(tmp_path):
     db.load_catalog(conn, cat)
     rows = dict(conn.execute("SELECT card_id, image_url FROM cards").fetchall())
     assert rows == {"2kdb:1": "https://example.com/a.png", "2kdb:2": None}
+
+
+def test_signal_has_fields_for_the_dashboard():
+    c = client()
+    cid = c.post("/api/cards", json={"name": "Test Guy", "ovr": 94, "theme": "DM"}).json()["card_id"]
+    for p in (10_000, 10_000):
+        c.post("/api/observations", json={"card_id": cid, "kind": "sale", "price": p})
+    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 6_000, "ends_in_minutes": 3})
+    c.post("/api/poll")
+    [sig] = c.get("/api/signals").json()
+    assert sig["kind"] == "BUY" and sig["name"] == "Test Guy" and sig["theme"] == "DM"
+    assert sig["detail"].startswith("Auction ending soon") and sig["ends_at"]
+    assert sig["confidence"] == "high" and sig["basis"] == "2 sales"
+    assert sig["price"] == 6_300 and sig["fair"] == 10_000 and sig["profit"] == 2_700

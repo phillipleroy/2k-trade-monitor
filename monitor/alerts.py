@@ -35,10 +35,16 @@ def send(signals: list[Signal], s: Settings, client: httpx.Client | None = None)
     try:
         for sig in signals:
             title, priority, tag = _TITLES.get(sig.kind, ("Signal", "default", "bell"))
+            if sig.name:
+                title = f"{title}: {sig.name}"
+            body = sig.message
+            if sig.detail:
+                body = sig.detail + (f" | profit ~{sig.profit:,} MTP" if sig.profit else "")
             try:
                 r = client.post(f"{s.ntfy_server.rstrip('/')}/{s.ntfy_topic}",
-                                content=sig.message.encode(),
-                                headers={"Title": title, "Priority": priority, "Tags": tag})
+                                content=body.encode(),
+                                # HTTP headers must be ASCII; the body carries full text.
+                                headers={"Title": title.encode("ascii", "ignore").decode(), "Priority": priority, "Tags": tag})
                 r.raise_for_status()
                 sent += 1
             except httpx.HTTPError as e:

@@ -131,6 +131,7 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
             tr = signals.trend_pct(conn, r["card_id"], "all", now)
             out.append({**dict(r), "fair": fv.price if fv else None,
                         "samples": fv.samples if fv else 0,
+                        "basis": fv.basis if fv else None,
                         "trend": round(tr, 4) if tr is not None else None})
         return out
 
@@ -176,7 +177,7 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
     @app.get("/api/signals")
     def list_signals(limit: int = 100):
         rows = conn.execute(
-            """SELECT s.*, c.name, c.ovr, c.theme FROM signals s
+            """SELECT s.*, c.name, c.ovr, c.theme, c.image_url FROM signals s
                LEFT JOIN cards c ON c.card_id = s.card_id ORDER BY s.ts DESC LIMIT ?""", (limit,))
         return [dict(r) for r in rows]
 
