@@ -147,11 +147,14 @@ const chart = LightweightCharts.createChart($('#chart'), {
   layout: { background: { color: '#161b22' }, textColor: '#8b949e' },
   grid: { vertLines: { color: '#21262d' }, horzLines: { color: '#21262d' } },
   timeScale: { timeVisible: true }, rightPriceScale: { borderColor: '#30363d' },
+  // MyTEAM Points are whole numbers: 312,513 rather than 312513.00.
+  localization: { priceFormatter: (p) => Math.round(p).toLocaleString() },
 });
+const MT_FORMAT = { type: 'price', precision: 0, minMove: 1 };
 const series = {
-  sale: chart.addLineSeries({ color: '#3fb950', lineWidth: 2, title: 'sold' }),
-  avg_sale: chart.addLineSeries({ color: '#58a6ff', lineWidth: 1, title: 'avg' }),
-  ask: chart.addLineSeries({ color: '#d29922', lineWidth: 1, lineStyle: 2, title: 'buy now / bid' }),
+  sale: chart.addLineSeries({ color: '#3fb950', lineWidth: 2, title: 'sold', priceFormat: MT_FORMAT }),
+  avg_sale: chart.addLineSeries({ color: '#58a6ff', lineWidth: 1, title: '2KDB avg', priceFormat: MT_FORMAT }),
+  ask: chart.addLineSeries({ color: '#d29922', lineWidth: 1, lineStyle: 2, title: 'buy now / bid', priceFormat: MT_FORMAT }),
 };
 new ResizeObserver(() => chart.applyOptions({ width: $('#chart').clientWidth })).observe($('#chart'));
 
@@ -172,7 +175,7 @@ async function selectCard(id) {
   for (const [bucket, fv] of Object.entries(h.fair)) {
     if (!fv) continue;
     const basis = fv.basis === 'average' ? `2KDB average${fv.samples ? `, ${fv.samples} sales` : ''}` : `${fv.samples} sales`;
-    info.appendChild(el('div', `Fair value [${bucket}]: ${fmt(fv.price)} MTP · ${basis} · ${(CONFIDENCE[fv.confidence] || [fv.confidence])[0]}`, 'muted'));
+    info.appendChild(el('div', `Fair value (${bucketText(bucket) || (bucket === 'plain' ? 'no badges' : 'all badge loadouts')}): ${fmt(fv.price)} MTP · ${basis} · ${(CONFIDENCE[fv.confidence] || [fv.confidence])[0]}`, 'muted'));
   }
   $('#obs-form').hidden = false; $('#trade-form').hidden = false;
   loadCards();
@@ -340,3 +343,5 @@ async function watchForNewData() {
 }
 setInterval(watchForNewData, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) watchForNewData(); });
+// Deep link: open a card directly with #card=<card id>.
+if (location.hash.startsWith('#card=')) selectCard(decodeURIComponent(location.hash.slice(6)));
