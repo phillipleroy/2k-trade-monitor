@@ -52,7 +52,9 @@ async function loadCards() {
   for (const c of cards) {
     const star = el('span', c.watched ? '★' : '☆', 'star'); star.title = 'Watch';
     star.onclick = async (e) => { e.stopPropagation(); await api(`/api/cards/${encodeURIComponent(c.card_id)}/watch`, { method: 'POST', body: JSON.stringify({ watched: !c.watched }) }); loadCards(); };
-    const tr = row([star, cardLabel(c), fmt(c.fair), trendSpan(c.trend)]);
+    const name = el('div', cardLabel(c));
+    if (c.collection) name.appendChild(el('small', c.collection, 'muted sub'));
+    const tr = row([star, name, fmt(c.fair), trendSpan(c.trend)]);
     if (selected === c.card_id) tr.className = 'sel';
     tr.onclick = () => selectCard(c.card_id);
     tb.appendChild(tr);

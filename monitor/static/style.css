@@ -26,3 +26,4 @@ button { cursor:pointer; background:#21262d; } button:hover { border-color:var(-
 #signals li.SELL_STOP_LOSS { border-color:var(--down); } #signals li.DROP_WARNING { border-color:var(--warn); }
 #signals time { display:block; font-size:11px; color:var(--muted); }
 .star { color:var(--warn); }
+.sub { display:block; font-size:11px; white-space:normal; }

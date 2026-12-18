@@ -34,3 +34,20 @@ def test_rejects_bad_input():
     c = client()
     assert c.post("/api/observations", json={"card_id": "nope", "price": 5}).status_code == 404
     assert c.post("/api/trades", json={"card_id": "x", "side": "hold", "price": 5}).status_code == 422
+
+
+def test_card_list_is_searchable(tmp_path, monkeypatch):
+    import json
+    from monitor import db
+    cat = tmp_path / "cards.json"
+    cat.write_text(json.dumps([
+        {"id": "1", "name": "LaMelo Ball", "ovr": 96, "theme": "MAGMA", "collection": "Season 3"},
+        {"id": "2", "name": "Allen Iverson", "ovr": 98, "theme": "GOAT", "collection": "Welcome to MyTEAM"},
+    ]))
+    monkeypatch.setattr(db, "CATALOG", cat)
+    monkeypatch.setattr(db.load_catalog, "__defaults__", (cat,))
+    c = client()
+    names = [x["name"] for x in c.get("/api/cards").json()]
+    assert names == ["Allen Iverson", "LaMelo Ball"]  # highest OVR first
+    assert [x["name"] for x in c.get("/api/cards?q=season").json()] == ["LaMelo Ball"]
+    assert [x["card_id"] for x in c.get("/api/cards?q=melo").json()] == ["2kdb:1"]

@@ -14,6 +14,8 @@ def main(argv: list[str] | None = None) -> None:
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8000)
     sub.add_parser("poll", help="run one collect/evaluate/alert cycle and exit")
+    ic = sub.add_parser("import-cards", help="load a card list JSON into the database")
+    ic.add_argument("path")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -22,6 +24,9 @@ def main(argv: list[str] | None = None) -> None:
         import uvicorn
         from .api import create_app
         uvicorn.run(create_app(s), host=args.host, port=args.port)
+    elif args.cmd == "import-cards":
+        from . import db
+        print(f"loaded {db.load_catalog(db.connect(s.db_path), args.path)} cards")
     else:
         from . import db, service
         print(service.run_cycle(db.connect(s.db_path), s))

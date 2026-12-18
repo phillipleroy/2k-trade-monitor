@@ -55,6 +55,7 @@ class WatchIn(BaseModel):
 def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastAPI:
     s = settings or Settings.from_env()
     conn = db.connect(s.db_path)
+    log.info("card list: %d cards loaded", db.load_catalog(conn))
     lock = threading.Lock()
     state = {"last_cycle": None, "last_result": None}
 
@@ -106,16 +107,18 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
         return cycle()
 
     @app.get("/api/cards")
-    def cards(q: str = "", watched: bool = False, limit: int = 200):
+    def cards(q: str = "", watched: bool = False, limit: int = 100):
         now = time.time()
         sql = """SELECT c.*, COUNT(o.id) AS n, MAX(o.ts) AS last_ts
                  FROM cards c LEFT JOIN observations o ON o.card_id = c.card_id
-                 WHERE c.name LIKE ?"""
+                 WHERE (c.name LIKE ? OR c.collection LIKE ? OR c.theme LIKE ?)"""
         if watched:
             sql += " AND c.watched = 1"
-        sql += " GROUP BY c.card_id ORDER BY c.watched DESC, last_ts DESC LIMIT ?"
+        sql += (" GROUP BY c.card_id ORDER BY c.watched DESC, (last_ts IS NULL), last_ts DESC,"
+                " c.ovr DESC, c.name LIMIT ?")
+        like = f"%{q.strip()}%"
         out = []
-        for r in conn.execute(sql, (f"%{q}%", limit)):
+        for r in conn.execute(sql, (like, like, like, limit)):
             fv = signals.fair_value(conn, r["card_id"], "all", now, s)
             tr = signals.trend_pct(conn, r["card_id"], "all", now)
             out.append({**dict(r), "fair": fv.price if fv else None,
