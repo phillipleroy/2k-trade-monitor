@@ -171,9 +171,10 @@ const series = {
   axis: line({ visible: false }),
   sold: line({ color: COLORS.sold, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 4, lastValueVisible: false }),
   fair: line({ color: COLORS.fair, lineWidth: 2, lineType: STEP }),
-  avg: line({ color: COLORS.avg, lineWidth: 1, lineStyle: 2, lineType: STEP, lastValueVisible: false }),
-  buyNow: line({ color: COLORS.buyNow, lineWidth: 2, lineType: STEP }),
-  bid: line({ color: COLORS.bid, lineWidth: 2, lineType: STEP }),
+  // Point markers keep a single reading visible (a line needs two).
+  avg: line({ color: COLORS.avg, lineWidth: 1, lineStyle: 2, lineType: STEP, pointMarkersVisible: true, pointMarkersRadius: 2 }),
+  buyNow: line({ color: COLORS.buyNow, lineWidth: 2, lineType: STEP, pointMarkersVisible: true, pointMarkersRadius: 2 }),
+  bid: line({ color: COLORS.bid, lineWidth: 2, lineType: STEP, pointMarkersVisible: true, pointMarkersRadius: 2 }),
 };
 new ResizeObserver(() => chart.applyOptions({ width: $('#chart').clientWidth })).observe($('#chart'));
 
@@ -222,19 +223,28 @@ function bucketName(b) {
 }
 
 function setupBuckets(h) {
-  const counts = {};
-  for (const o of h.observations) if (o.kind === 'sale' || o.kind === 'bid' || o.kind === 'buy_now') counts[o.bucket] = (counts[o.bucket] || 0) + (o.kind === 'sale' ? 1 : 0);
-  delete counts.all;
-  const buckets = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
-  const sel = $('#bucket'); sel.replaceChildren();
-  const opts = buckets.length > 1 ? ['any', ...buckets] : buckets.length ? buckets : ['any'];
-  for (const b of opts) {
-    const o = el('option', b === 'any' ? 'All badge levels (mixed)' : `${bucketName(b)} · ${counts[b]} sales`);
-    o.value = b; sel.appendChild(o);
+  const sales = {}; const offers = {};
+  for (const o of h.observations) {
+    if (o.bucket === 'all') continue;
+    if (o.kind === 'sale') sales[o.bucket] = (sales[o.bucket] || 0) + 1;
+    else if (o.kind === 'bid' || o.kind === 'buy_now') offers[o.bucket] = (offers[o.bucket] || 0) + 1;
+    else continue;
+    sales[o.bucket] ||= 0; offers[o.bucket] ||= 0;
   }
-  if (!opts.includes(chartBucket)) chartBucket = buckets[0] || 'any'; // most traded level first
+  const buckets = Object.keys(sales).sort((a, b) => (sales[b] - sales[a]) || (offers[b] - offers[a]));
+  const sel = $('#bucket'); sel.replaceChildren();
+  const opts = ['any', ...buckets];
+  const allSales = Object.values(sales).reduce((x, y) => x + y, 0);
+  for (const b of opts) {
+    const label = b === 'any' ? `All badge levels · ${allSales} sales`
+      : `${bucketName(b)} · ${sales[b]} sales${sales[b] ? '' : `, ${offers[b]} listings`}`;
+    const o = el('option', label); o.value = b; sel.appendChild(o);
+  }
+  // Keep the level you picked (or the signal's level); otherwise the most traded
+  // level, or all levels when no single level has sales yet.
+  if (!opts.includes(chartBucket)) chartBucket = sales[buckets[0]] ? buckets[0] : 'any';
   sel.value = chartBucket;
-  sel.hidden = opts.length < 2;
+  sel.hidden = buckets.length < 1;
 }
 
 function tile(label, value, sub, cls) {
@@ -245,23 +255,40 @@ function tile(label, value, sub, cls) {
   return d;
 }
 
+// Current prices at the chosen badge level: listings seen in the latest polls
+// (still running), and the most recent sale.
+function liveAt(h, bucket) {
+  const now = Date.now() / 1000;
+  const freshSince = now - (h.live?.fresh_minutes || 15) * 60;
+  const mine = h.observations.filter((o) => bucketMatches(o, bucket));
+  const listed = mine.filter((o) => (o.seen_at || o.ts) >= freshSince && (!o.ends_at || o.ends_at > now));
+  const best = (kind, cmp) => listed.filter((o) => o.kind === kind).reduce((x, o) => (!x || cmp(o.price, x.price) ? o : x), null);
+  const sales = mine.filter((o) => o.kind === 'sale').sort((a, b) => b.ts - a.ts);
+  return { buy_now: best('buy_now', (a, b) => a < b), bid: best('bid', (a, b) => a > b), last_sale: sales[0] || null };
+}
+function fairFor(h, bucket) {
+  if (bucket !== 'any' && h.fair[bucket]) return h.fair[bucket];
+  const all = Object.values(h.fair).filter(Boolean);
+  return all.find((f) => f.basis !== 'average') || all[0] || null;
+}
 function renderLive(h) {
-  const live = h.live || {};
-  const fv = h.fair[chartBucket] || Object.values(h.fair).find(Boolean);
+  const live = liveAt(h, chartBucket);
+  const avg = h.live?.avg_sale;
+  const fv = fairFor(h, chartBucket);
   const strip = $('#live'); strip.replaceChildren();
   const ls = live.last_sale;
-  strip.appendChild(tile('Last sale', ls ? fmt(ls.price) : '–', ls ? `${ago(ls.ts)}${bucketText(ls.bucket) ? ' · ' + bucketText(ls.bucket) : ''}` : 'none seen yet'));
+  strip.appendChild(tile('Last sale', ls ? fmt(ls.price) : '–', ls ? `${ago(ls.ts)}${bucketText(ls.bucket) ? ' · ' + bucketText(ls.bucket) : ''}` : 'none at this badge level yet'));
   const bn = live.buy_now;
   const ask = bn ? bn.price : null;
-  strip.appendChild(tile('Lowest Buy Now', ask ? fmt(ask) : '–', bn ? (bucketText(bn.bucket) || 'listed now') : `none in last ${live.fresh_minutes || 15} min`, 'ask'));
+  strip.appendChild(tile('Lowest Buy Now', ask ? fmt(ask) : '–', bn ? (bucketText(bn.bucket) || 'listed now') : `none in last ${h.live?.fresh_minutes || 15} min`, 'ask'));
   const bid = live.bid;
-  strip.appendChild(tile('Top bid', bid ? fmt(bid.price) : '–', bid ? (bid.ends_at ? `ends in ~${Math.max(1, Math.ceil((bid.ends_at - Date.now() / 1000) / 60))} min` : 'live') : 'no live auction seen', 'bidc'));
-  strip.appendChild(tile('Fair value', fv ? fmt(fv.price) : '–', fv ? (fv.basis === 'average' ? '2KDB average' : `${fv.samples} sales`) : 'not enough sales yet', 'fairc'));
+  strip.appendChild(tile('Top bid', bid ? fmt(bid.price) : '–', bid ? `${bucketText(bid.bucket) ? bucketText(bid.bucket) + ' · ' : ''}${bid.ends_at ? `ends in ~${Math.max(1, Math.ceil((bid.ends_at - Date.now() / 1000) / 60))} min` : 'live'}` : 'no live auction seen', 'bidc'));
+  strip.appendChild(tile('Fair value', fv ? fmt(fv.price) : '–', fv ? (fv.basis === 'average' ? `2KDB average${fv.discounted ? `, cut ${Math.round(fv.discount * 100)}%` : ''}` : `${fv.samples} sales`) : 'not enough sales yet', 'fairc'));
   if (ask && fv) {
     const pct = Math.round(((ask - fv.price) / fv.price) * 100);
     strip.appendChild(tile('Buy Now vs fair', `${pct > 0 ? '+' : ''}${pct}%`, pct < 0 ? 'cheaper than fair' : 'above fair', pct < 0 ? 'up' : 'down'));
-  } else if (live.avg_sale) {
-    strip.appendChild(tile('2KDB avg', fmt(live.avg_sale.price), live.avg_sale.volume ? `${live.avg_sale.volume} sales · all badges` : 'all badges'));
+  } else if (avg) {
+    strip.appendChild(tile('2KDB avg', fmt(avg.price), avg.volume ? `${avg.volume} sales · all badges` : 'all badges', 'avgc'));
   }
 }
 
@@ -277,7 +304,16 @@ function renderChart() {
   const allSales = h.observations.filter((o) => o.kind === 'sale' && bucketMatches(o, chartBucket)).sort((a, b) => a.ts - b.ts);
   const fair = fairLine(allSales, 48).filter((p) => p.ts >= since);
   series.sold.setData(points(sales, 'spread'));
-  series.fair.setData(points(fair));
+  // No sales at this level yet: draw the current fair value (from 2KDB's
+  // average) as a flat dashed line so the chart still has a reference.
+  const fv = fairFor(h, chartBucket);
+  if (fair.length) {
+    series.fair.applyOptions({ lineStyle: 0 });
+    series.fair.setData(points(fair));
+  } else {
+    series.fair.applyOptions({ lineStyle: 2 });
+    series.fair.setData(fv ? points([{ ts: since, price: fv.price }, { ts: now, price: fv.price }]) : []);
+  }
   series.avg.setData(points(rows.filter((o) => o.kind === 'avg_sale')));
   series.buyNow.setData(offerLine(mine.concat(rows.filter((o) => o.kind === 'min_buyout' && chartBucket === 'any')), ['buy_now', 'min_buyout'], 'min'));
   series.bid.setData(offerLine(mine.filter((o) => !o.ends_at || o.ends_at > (o.seen_at || o.ts)), ['bid'], 'max'));
@@ -302,8 +338,8 @@ async function loadChart() {
   setupBuckets(history);
   renderChart();
 }
-async function selectCard(id) {
-  if (id !== selected) chartBucket = null;
+async function selectCard(id, bucket) {
+  if (id !== selected || bucket) chartBucket = bucket || null;
   selected = id;
   await loadChart();
   const h = history;
@@ -417,7 +453,7 @@ function signalCard(s) {
     if (s.basis) foot.appendChild(el('span', s.basis, 'muted'));
     li.appendChild(foot);
   }
-  li.onclick = () => selectCard(s.card_id);
+  li.onclick = () => selectCard(s.card_id, s.bucket);
   return li;
 }
 let lastSignals = [];
