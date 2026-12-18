@@ -201,8 +201,10 @@ def buy_signals(conn: sqlite3.Connection, s: Settings, now: float) -> list[Signa
     out = []
     for r in rows:
         is_bid = r["kind"] == BID
-        if is_bid and (r["ends_at"] is None
-                       or not (now <= r["ends_at"] <= now + s.ending_soon_minutes * 60)):
+        # Auctions: only ones ending soon, but not so soon that they are over
+        # before you can find them in game (polls are minutes apart).
+        if is_bid and (r["ends_at"] is None or not (
+                now + s.min_act_minutes * 60 <= r["ends_at"] <= now + s.ending_soon_minutes * 60)):
             continue
         fv = fair_value(conn, r["card_id"], r["bucket"], now, s)
         if not usable_for_signals(fv, s):

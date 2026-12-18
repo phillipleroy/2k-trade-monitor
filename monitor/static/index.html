@@ -43,9 +43,25 @@
     </section>
 
     <section class="panel" id="chart-panel">
-      <h2 id="chart-title">Select a card</h2>
+      <div class="chart-head">
+        <h2 id="chart-title">Select a card</h2>
+        <div id="chart-tools" hidden>
+          <select id="bucket" aria-label="Badge level"></select>
+          <div class="seg" id="range" role="group" aria-label="Time range">
+            <button data-h="6">6h</button><button data-h="24">24h</button><button data-h="72">3d</button><button data-h="168">7d</button>
+          </div>
+        </div>
+      </div>
+      <div id="live" class="live-strip"></div>
       <div id="chart"></div>
-      <div id="fair-info"></div>
+      <div id="legend" class="legend" hidden>
+        <span><i class="dot sold"></i>Sold</span>
+        <span><i class="ln fair"></i>Fair value (median of sales)</span>
+        <span><i class="ln avg"></i>2KDB average</span>
+        <span><i class="ln buynow"></i>Lowest Buy Now</span>
+        <span><i class="ln bidl"></i>Top bid</span>
+      </div>
+      <p id="chart-note" class="muted small" hidden></p>
       <form id="obs-form" hidden>
         <h3>Log a price you saw in game</h3>
         <select name="kind">

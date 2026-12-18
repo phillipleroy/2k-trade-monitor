@@ -167,7 +167,26 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
         now = time.time()
         fair = {b: (fv.__dict__ if (fv := signals.fair_value(conn, card_id, b, now, s)) else None)
                 for b in buckets}
-        return {"card": card.__dict__, "observations": [dict(r) for r in rows], "fair": fair}
+        return {"card": card.__dict__, "observations": [dict(r) for r in rows], "fair": fair,
+                "live": live_prices(card_id, now)}
+
+    def live_prices(card_id: str, now: float) -> dict:
+        """What the market shows right now: listings seen in the latest polls,
+        plus the last sale. Old listings are left out (they may be sold)."""
+        fresh_since = now - max(s.poll_minutes * 60 * 1.5, 900)
+        rows = conn.execute(
+            """SELECT * FROM observations WHERE card_id = ? AND kind IN ('buy_now', 'bid')
+               AND seen_at >= ? AND (ends_at IS NULL OR ends_at > ?)""",
+            (card_id, fresh_since, now)).fetchall()
+        buy_now = min((r for r in rows if r["kind"] == "buy_now"), key=lambda r: r["price"], default=None)
+        bid = max((r for r in rows if r["kind"] == "bid"), key=lambda r: r["price"], default=None)
+        last = lambda kind: conn.execute(  # noqa: E731
+            "SELECT * FROM observations WHERE card_id = ? AND kind = ? ORDER BY ts DESC LIMIT 1",
+            (card_id, kind)).fetchone()
+        pick = lambda r: dict(r) if r else None  # noqa: E731
+        return {"buy_now": pick(buy_now), "bid": pick(bid), "last_sale": pick(last("sale")),
+                "avg_sale": pick(last("avg_sale")), "min_buyout": pick(last("min_buyout")),
+                "listings": len(rows), "fresh_minutes": round((now - fresh_since) / 60)}
 
     @app.post("/api/observations")
     def add_observation(body: ObservationIn):
@@ -182,11 +201,13 @@ def create_app(settings: Settings | None = None, run_loop: bool = True) -> FastA
         return {"ok": True}
 
     @app.get("/api/signals")
-    def list_signals(limit: int = 100):
+    def list_signals(limit: int = 100, include_ended: bool = False):
+        # Auction signals disappear once the auction is over: nothing left to act on.
         rows = conn.execute(
             """SELECT s.*, c.name, c.ovr, c.theme, c.image_url FROM signals s
                LEFT JOIN cards c ON c.card_id = s.card_id
-               WHERE s.cleared = 0 ORDER BY s.ts DESC LIMIT ?""", (limit,))
+               WHERE s.cleared = 0 AND (? OR s.ends_at IS NULL OR s.ends_at > ?)
+               ORDER BY s.ts DESC LIMIT ?""", (include_ended, time.time(), limit))
         return [dict(r) for r in rows]
 
     @app.post("/api/signals/clear")

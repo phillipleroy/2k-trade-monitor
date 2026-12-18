@@ -48,8 +48,9 @@ def test_bid_signal_only_when_ending_soon():
     conn = db.connect(":memory:"); s = settings(ending_soon_minutes=10); now = time.time()
     seed_sales(conn, now, [100_000] * 3)
     db.insert_observations(conn, [
-        Observation(CARD, BID, 50_000, now, source="test", ends_at=now + 120),
+        Observation(CARD, BID, 50_000, now, source="test", ends_at=now + 300),
         Observation(CARD, BID, 50_001, now, source="test", ends_at=now + 3600),
+        Observation(CARD, BID, 50_002, now, source="test", ends_at=now + 120),  # too late to act
     ])
     buys = signals.buy_signals(conn, s, now)
     # Max bid = min(90,000 - 1,000, 90,000 / 1.05) = 85,714; profit is measured at that bid.
@@ -136,12 +137,12 @@ def test_bid_signal_shows_ceiling_not_current_bid():
     """Worth 6,690 with a 900 bid: advise the most you should bid, not 945."""
     conn = db.connect(":memory:"); s = settings(min_profit=1000, min_roi=0.05); now = time.time()
     seed_sales(conn, now, [6_690] * 3)
-    db.insert_observations(conn, [Observation(CARD, BID, 900, now, source="test", ends_at=now + 60)])
+    db.insert_observations(conn, [Observation(CARD, BID, 900, now, source="test", ends_at=now + 300)])
     [sig] = signals.buy_signals(conn, s, now)
     assert sig.price == 5_021 and sig.profit == 1_000  # 6,690 * 0.9 = 6,021 net
     # A bid already above the ceiling is not flagged.
     conn2 = db.connect(":memory:"); seed_sales(conn2, now, [6_690] * 3)
-    db.insert_observations(conn2, [Observation(CARD, BID, 5_000, now, source="test", ends_at=now + 60)])
+    db.insert_observations(conn2, [Observation(CARD, BID, 5_000, now, source="test", ends_at=now + 300)])
     assert signals.buy_signals(conn2, s, now) == []
 
 
@@ -165,3 +166,11 @@ def test_offline_errors_do_not_count_toward_pause():
         service.collect(conn, s, fetch=offline)
     assert db.get_state(conn, service.BLOCK_KEY) is None
     assert db.get_state(conn, service.FAIL_KEY) is None
+
+
+def test_auction_too_close_to_ending_is_skipped():
+    conn = db.connect(":memory:"); s = settings(min_act_minutes=4); now = time.time()
+    seed_sales(conn, now, [100_000] * 3)
+    db.insert_observations(conn, [Observation(CARD, BID, 50_000, now, source="test", ends_at=now + 180)])
+    assert signals.buy_signals(conn, s, now) == []
+    assert len(signals.buy_signals(conn, settings(min_act_minutes=2), now)) == 1

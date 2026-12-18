@@ -81,7 +81,7 @@ def test_signal_has_fields_for_the_dashboard():
     cid = c.post("/api/cards", json={"name": "Test Guy", "ovr": 94, "theme": "DM"}).json()["card_id"]
     for p in (10_000, 10_000):
         c.post("/api/observations", json={"card_id": cid, "kind": "sale", "price": p})
-    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 6_000, "ends_in_minutes": 3})
+    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 6_000, "ends_in_minutes": 6})
     c.post("/api/poll")
     [sig] = c.get("/api/signals").json()
     assert sig["kind"] == "BUY" and sig["name"] == "Test Guy" and sig["theme"] == "DM"
@@ -103,3 +103,31 @@ def test_clear_signals_hides_them_but_keeps_cooldown():
     assert c.get("/api/signals").json() == []
     c.post("/api/poll")  # same opportunity inside the cooldown: not shown again
     assert c.get("/api/signals").json() == []
+
+
+def test_ended_auction_signals_are_hidden(monkeypatch):
+    import time as _time
+    c = client()
+    cid = c.post("/api/cards", json={"name": "Test Guy", "ovr": 94}).json()["card_id"]
+    for p in (10_000, 10_000):
+        c.post("/api/observations", json={"card_id": cid, "kind": "sale", "price": p})
+    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 6_000, "ends_in_minutes": 6})
+    c.post("/api/poll")
+    assert len(c.get("/api/signals").json()) == 1
+    real = _time.time
+    monkeypatch.setattr(_time, "time", lambda: real() + 7 * 60)  # the auction is over
+    assert c.get("/api/signals").json() == []
+    assert len(c.get("/api/signals?include_ended=true").json()) == 1
+
+
+def test_history_reports_live_prices():
+    c = client()
+    cid = c.post("/api/cards", json={"name": "Test Guy", "ovr": 94}).json()["card_id"]
+    c.post("/api/observations", json={"card_id": cid, "kind": "sale", "price": 10_000})
+    for p in (9_500, 9_000):
+        c.post("/api/observations", json={"card_id": cid, "kind": "buy_now", "price": p})
+    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 6_000, "ends_in_minutes": 6})
+    c.post("/api/observations", json={"card_id": cid, "kind": "bid", "price": 8_000, "ends_in_minutes": -1})
+    live = c.get(f"/api/cards/{cid}/history").json()["live"]
+    assert live["buy_now"]["price"] == 9_000 and live["bid"]["price"] == 6_000
+    assert live["last_sale"]["price"] == 10_000

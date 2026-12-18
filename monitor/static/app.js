@@ -147,47 +147,175 @@ $('#search').onfocus = () => { if ($('#search').value.trim().length >= 2) runSea
 $('#only-tradeable').onchange = () => runSearch();
 
 // Chart ----------------------------------------------------------------
+// What the chart shows, per badge level:
+//   sold        green dots, one per real sale
+//   fair value  solid blue step line: running median of sales (what the app trades on)
+//   2KDB avg    dashed light-blue line: 2KDB's average over all badge levels
+//   lowest Buy Now / top bid  orange and purple step lines: what is offered right now
+const COLORS = { sold: '#3fb950', fair: '#58a6ff', avg: '#79c0ff', buyNow: '#d29922', bid: '#bc8cff' };
 const chart = LightweightCharts.createChart($('#chart'), {
   layout: { background: { color: '#161b22' }, textColor: '#8b949e' },
   grid: { vertLines: { color: '#21262d' }, horzLines: { color: '#21262d' } },
-  timeScale: { timeVisible: true }, rightPriceScale: { borderColor: '#30363d' },
+  timeScale: { timeVisible: true, borderColor: '#30363d', rightOffset: 4 },
+  rightPriceScale: { borderColor: '#30363d', scaleMargins: { top: 0.12, bottom: 0.08 } },
+  crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
   // MyTEAM Points are whole numbers: 312,513 rather than 312513.00.
   localization: { priceFormatter: (p) => Math.round(p).toLocaleString() },
 });
 const MT_FORMAT = { type: 'price', precision: 0, minMove: 1 };
+const STEP = LightweightCharts.LineType.WithSteps;
+const line = (opts) => chart.addLineSeries({ priceFormat: MT_FORMAT, priceLineVisible: false, ...opts });
 const series = {
-  sale: chart.addLineSeries({ color: '#3fb950', lineWidth: 2, title: 'sold', priceFormat: MT_FORMAT }),
-  avg_sale: chart.addLineSeries({ color: '#58a6ff', lineWidth: 1, title: '2KDB avg', priceFormat: MT_FORMAT }),
-  ask: chart.addLineSeries({ color: '#d29922', lineWidth: 1, lineStyle: 2, title: 'buy now / bid', priceFormat: MT_FORMAT }),
+  // Whitespace points every few minutes keep the time axis even (the library
+  // otherwise squeezes quiet hours and stretches busy minutes).
+  axis: line({ visible: false }),
+  sold: line({ color: COLORS.sold, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 4, lastValueVisible: false }),
+  fair: line({ color: COLORS.fair, lineWidth: 2, lineType: STEP }),
+  avg: line({ color: COLORS.avg, lineWidth: 1, lineStyle: 2, lineType: STEP, lastValueVisible: false }),
+  buyNow: line({ color: COLORS.buyNow, lineWidth: 2, lineType: STEP }),
+  bid: line({ color: COLORS.bid, lineWidth: 2, lineType: STEP }),
 };
 new ResizeObserver(() => chart.applyOptions({ width: $('#chart').clientWidth })).observe($('#chart'));
 
-function toSeries(obs, kinds) {
+// The chart library draws timestamps as UTC; shift each point by the local
+// offset so the axis shows your own clock time.
+const local = (ts) => Math.floor(ts) - new Date(ts * 1000).getTimezoneOffset() * 60;
+let history = null;
+let chartBucket = null;
+let chartHours = Number(localStorage.getItem('chartHours') || 24);
+
+// Every series is snapped to one even time grid (gridStep seconds), so an hour
+// takes the same width whether it was quiet or busy.
+let gridStep = 60;
+function points(rows, pick = 'last') {
   const byTime = new Map();
-  // The chart library draws timestamps as UTC; shift each point by the local
-  // offset so the axis shows your own clock time.
-  const local = (ts) => Math.floor(ts) - new Date(ts * 1000).getTimezoneOffset() * 60;
-  for (const o of obs) if (kinds.includes(o.kind)) byTime.set(local(o.ts), o.price); // one point per second
+  for (const o of rows) {
+    const t = local(Math.floor(o.ts / gridStep) * gridStep); const prev = byTime.get(t);
+    byTime.set(t, prev === undefined ? o.price : pick === 'min' ? Math.min(prev, o.price) : pick === 'max' ? Math.max(prev, o.price) : o.price);
+  }
   return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }));
 }
-async function selectCard(id) {
-  selected = id;
-  const h = await api(`/api/cards/${encodeURIComponent(id)}/history`);
-  $('#chart-title').replaceChildren(cardThumb(h.card), document.createTextNode(' ' + cardLabel(h.card)));
-  series.sale.setData(toSeries(h.observations, ['sale']));
-  series.avg_sale.setData(toSeries(h.observations, ['avg_sale']));
-  series.ask.setData(toSeries(h.observations, ['buy_now', 'min_buyout', 'bid']));
-  chart.timeScale().fitContent();
-  const info = $('#fair-info'); info.replaceChildren();
-  for (const [bucket, fv] of Object.entries(h.fair)) {
-    if (!fv) continue;
-    const basis = fv.basis === 'average'
-      ? `2KDB average of all badge levels${fv.samples ? `, ${fv.samples} sales` : ''}${fv.discounted ? `, cut ${Math.round(fv.discount * 100)}%` : ''}`
-      : `${fv.samples} sales`;
-    info.appendChild(el('div', `Fair value (${bucketText(bucket) || (bucket === 'plain' ? 'no badges' : 'all badge loadouts')}): ${fmt(fv.price)} MTP · ${basis} · ${(CONFIDENCE[fv.confidence] || [fv.confidence])[0]}`, 'muted'));
+function median(xs) {
+  const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1;
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+}
+// Running fair value: median of the sales in the window before each sale.
+function fairLine(sales, windowHours) {
+  return sales.map((o, i) => {
+    const inWindow = sales.slice(0, i + 1).filter((x) => x.ts >= o.ts - windowHours * 3600).map((x) => x.price);
+    return { ts: o.ts, price: median(inWindow) };
+  });
+}
+// Listings come in once per poll; keep the cheapest Buy Now / highest bid per poll.
+function offerLine(rows, kinds, pick) {
+  return points(rows.filter((o) => kinds.includes(o.kind)).map((o) => ({ ...o, ts: o.seen_at || o.ts })), pick);
+}
+function bucketMatches(o, b) { return b === 'any' || o.bucket === b; }
+function bucketName(b) {
+  if (b === 'any') return 'All badge levels';
+  if (b === 'plain') return 'No badge split';
+  return bucketText(b) || b;
+}
+
+function setupBuckets(h) {
+  const counts = {};
+  for (const o of h.observations) if (o.kind === 'sale' || o.kind === 'bid' || o.kind === 'buy_now') counts[o.bucket] = (counts[o.bucket] || 0) + (o.kind === 'sale' ? 1 : 0);
+  delete counts.all;
+  const buckets = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  const sel = $('#bucket'); sel.replaceChildren();
+  const opts = buckets.length > 1 ? ['any', ...buckets] : buckets.length ? buckets : ['any'];
+  for (const b of opts) {
+    const o = el('option', b === 'any' ? 'All badge levels (mixed)' : `${bucketName(b)} · ${counts[b]} sales`);
+    o.value = b; sel.appendChild(o);
   }
+  if (!opts.includes(chartBucket)) chartBucket = buckets[0] || 'any'; // most traded level first
+  sel.value = chartBucket;
+  sel.hidden = opts.length < 2;
+}
+
+function tile(label, value, sub, cls) {
+  const d = el('div', undefined, 'tile');
+  d.appendChild(el('span', label));
+  d.appendChild(el('b', value, cls));
+  if (sub) d.appendChild(el('small', sub, 'muted'));
+  return d;
+}
+
+function renderLive(h) {
+  const live = h.live || {};
+  const fv = h.fair[chartBucket] || Object.values(h.fair).find(Boolean);
+  const strip = $('#live'); strip.replaceChildren();
+  const ls = live.last_sale;
+  strip.appendChild(tile('Last sale', ls ? fmt(ls.price) : '–', ls ? `${ago(ls.ts)}${bucketText(ls.bucket) ? ' · ' + bucketText(ls.bucket) : ''}` : 'none seen yet'));
+  const bn = live.buy_now;
+  const ask = bn ? bn.price : null;
+  strip.appendChild(tile('Lowest Buy Now', ask ? fmt(ask) : '–', bn ? (bucketText(bn.bucket) || 'listed now') : `none in last ${live.fresh_minutes || 15} min`, 'ask'));
+  const bid = live.bid;
+  strip.appendChild(tile('Top bid', bid ? fmt(bid.price) : '–', bid ? (bid.ends_at ? `ends in ~${Math.max(1, Math.ceil((bid.ends_at - Date.now() / 1000) / 60))} min` : 'live') : 'no live auction seen', 'bidc'));
+  strip.appendChild(tile('Fair value', fv ? fmt(fv.price) : '–', fv ? (fv.basis === 'average' ? '2KDB average' : `${fv.samples} sales`) : 'not enough sales yet', 'fairc'));
+  if (ask && fv) {
+    const pct = Math.round(((ask - fv.price) / fv.price) * 100);
+    strip.appendChild(tile('Buy Now vs fair', `${pct > 0 ? '+' : ''}${pct}%`, pct < 0 ? 'cheaper than fair' : 'above fair', pct < 0 ? 'up' : 'down'));
+  } else if (live.avg_sale) {
+    strip.appendChild(tile('2KDB avg', fmt(live.avg_sale.price), live.avg_sale.volume ? `${live.avg_sale.volume} sales · all badges` : 'all badges'));
+  }
+}
+
+function renderChart() {
+  const h = history; if (!h) return;
+  const now = Date.now() / 1000;
+  const since = now - chartHours * 3600;
+  gridStep = Math.max(60, Math.round((chartHours * 3600) / 200));
+  const rows = h.observations.filter((o) => o.ts >= since || (o.seen_at || 0) >= since);
+  const mine = rows.filter((o) => bucketMatches(o, chartBucket));
+  const sales = mine.filter((o) => o.kind === 'sale' && o.ts >= since).sort((a, b) => a.ts - b.ts);
+  // Fair line uses sales from before the window too, so it starts at a real level.
+  const allSales = h.observations.filter((o) => o.kind === 'sale' && bucketMatches(o, chartBucket)).sort((a, b) => a.ts - b.ts);
+  const fair = fairLine(allSales, 48).filter((p) => p.ts >= since);
+  series.sold.setData(points(sales));
+  series.fair.setData(points(fair));
+  series.avg.setData(points(rows.filter((o) => o.kind === 'avg_sale')));
+  series.buyNow.setData(offerLine(mine.concat(rows.filter((o) => o.kind === 'min_buyout' && chartBucket === 'any')), ['buy_now', 'min_buyout'], 'min'));
+  series.bid.setData(offerLine(mine.filter((o) => !o.ends_at || o.ends_at > (o.seen_at || o.ts)), ['bid'], 'max'));
+  // Blank points fill the grid where nothing happened, up to now.
+  const axis = [];
+  for (let t = Math.floor(since / gridStep) * gridStep; t <= now; t += gridStep) axis.push({ time: local(t) });
+  series.axis.setData(axis);
+  chart.timeScale().fitContent();
+
+  const note = $('#chart-note');
+  const offers = mine.some((o) => o.kind === 'buy_now' || o.kind === 'bid');
+  note.textContent = sales.length < 2 && !offers
+    ? `Only ${sales.length} sale${sales.length === 1 ? '' : 's'} at this badge level in the last ${chartHours < 48 ? chartHours + ' hours' : chartHours / 24 + ' days'}. History fills in as the monitor collects (every few minutes); 2KDB only lists recent high-value sales and live auctions, so quiet cards stay sparse.`
+    : '';
+  note.hidden = !note.textContent;
+  renderLive(h);
+}
+
+async function loadChart() {
+  if (!selected) return;
+  history = await api(`/api/cards/${encodeURIComponent(selected)}/history?hours=168`);
+  setupBuckets(history);
+  renderChart();
+}
+async function selectCard(id) {
+  if (id !== selected) chartBucket = null;
+  selected = id;
+  await loadChart();
+  const h = history;
+  $('#chart-title').replaceChildren(cardThumb(h.card), document.createTextNode(' ' + cardLabel(h.card)));
+  $('#chart-tools').hidden = false; $('#legend').hidden = false;
   $('#obs-form').hidden = false; $('#trade-form').hidden = false;
   loadCards();
+}
+$('#bucket').onchange = (e) => { chartBucket = e.target.value; renderChart(); };
+for (const b of document.querySelectorAll('#range button')) {
+  b.classList.toggle('on', Number(b.dataset.h) === chartHours);
+  b.onclick = () => {
+    chartHours = Number(b.dataset.h); localStorage.setItem('chartHours', chartHours);
+    for (const x of document.querySelectorAll('#range button')) x.classList.toggle('on', x === b);
+    renderChart();
+  };
 }
 
 // Signals + browser notifications --------------------------------------
@@ -288,14 +416,23 @@ function signalCard(s) {
   li.onclick = () => selectCard(s.card_id);
   return li;
 }
-async function loadSignals() {
-  const sigs = await api('/api/signals?limit=100');
+let lastSignals = [];
+// Draw the signal list from the last fetch. Auctions that have ended drop out on
+// their own (re-checked every 30s locally, no server call).
+function renderSignals() {
+  const now = Date.now() / 1000;
   const ul = $('#signals'); ul.replaceChildren();
-  const shown = sigs.filter((s) => signalFilter === 'all'
+  const shown = lastSignals.filter((s) => (!s.ends_at || s.ends_at > now) && (signalFilter === 'all'
     || (signalFilter === 'buy' && s.kind === 'BUY')
-    || (signalFilter === 'sell' && (s.kind.startsWith('SELL') || s.kind === 'DROP_WARNING')));
+    || (signalFilter === 'sell' && (s.kind.startsWith('SELL') || s.kind === 'DROP_WARNING'))));
   if (!shown.length) ul.appendChild(el('li', 'No signals yet.', 'muted empty'));
   for (const s of shown) ul.appendChild(signalCard(s));
+}
+setInterval(renderSignals, 30000);
+async function loadSignals() {
+  const sigs = await api('/api/signals?limit=100');
+  lastSignals = sigs;
+  renderSignals();
   const fresh = sigs.filter((s) => s.id > lastSignalId).reverse();
   if (fresh.length && lastSignalId && 'Notification' in window && Notification.permission === 'granted') {
     for (const s of fresh.slice(-5)) {
@@ -309,7 +446,7 @@ for (const b of document.querySelectorAll('#signal-filter button')) {
   b.onclick = () => {
     signalFilter = b.dataset.f;
     document.querySelectorAll('#signal-filter button').forEach((x) => x.classList.toggle('on', x === b));
-    loadSignals();
+    renderSignals();
   };
 }
 
@@ -339,7 +476,7 @@ if ('Notification' in window && Notification.permission === 'granted') $('#notif
 
 async function refresh() {
   try {
-    const [st] = await Promise.all([loadStatus(), loadCards(), loadSignals(), loadPortfolio()]);
+    const [st] = await Promise.all([loadStatus(), loadCards(), loadSignals(), loadPortfolio(), loadChart()]);
     lastCycleSeen = st.last_cycle;
   }
   catch (err) { console.error(err); }

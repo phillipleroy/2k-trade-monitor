@@ -34,6 +34,7 @@ class Settings:
     avg_discount: float = 0.15  # guess: cut applied to 2KDB's all-badge average for one listing
     fair_window_hours: float = 48
     ending_soon_minutes: float = 10
+    min_act_minutes: float = 4  # skip auctions ending sooner: no time to find them in game
     take_profit_roi: float = 0.12
     stop_loss_pct: float = 0.15
     ntfy_server: str = "https://ntfy.sh"
@@ -59,6 +60,7 @@ class Settings:
             avg_discount=float(_get("AVG_DISCOUNT", str(d.avg_discount))),
             fair_window_hours=float(_get("FAIR_WINDOW_HOURS", str(d.fair_window_hours))),
             ending_soon_minutes=float(_get("ENDING_SOON_MINUTES", str(d.ending_soon_minutes))),
+            min_act_minutes=float(_get("MIN_ACT_MINUTES", str(d.min_act_minutes))),
             take_profit_roi=float(_get("TAKE_PROFIT_ROI", str(d.take_profit_roi))),
             stop_loss_pct=float(_get("STOP_LOSS_PCT", str(d.stop_loss_pct))),
             ntfy_server=_get("NTFY_SERVER", d.ntfy_server),
